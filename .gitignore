@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+*.parquet
+verifur_fraud_model.json
+verifur_validation.json
+.env*
