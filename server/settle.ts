@@ -1,6 +1,7 @@
 // Loads a challenge's activity, runs the rules and the fraud model, and settles account-days.
 // Every account-day is decided 48 hours after it ends (Malaysia time), exactly as validated in the notebook.
 import { batchInsert, one, q } from "./db.js";
+import { HttpError } from "./http.js";
 import { newId } from "./identity.js";
 import { applyRules } from "./engine/rules.js";
 import { accountDayFeatures } from "./engine/features.js";
@@ -22,7 +23,7 @@ export interface Challenge { id: string; name: string; sponsor_name: string; spo
 export async function getChallenge(id?: string): Promise<Challenge> {
   const c = id ? await one<any>(`select * from challenges where id = $1`, [id])
                : await one<any>(`select * from challenges order by start_date desc limit 1`);
-  if (!c) throw new Error("No challenge found. Run the seed script first.");
+  if (!c) throw new HttpError(503, "No challenge found. Load the demo data first.");
   const date = (d: any) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
   return { ...c, budget_rm: Number(c.budget_rm), start_date: date(c.start_date), end_date: date(c.end_date) };
 }
