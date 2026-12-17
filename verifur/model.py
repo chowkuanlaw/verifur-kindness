@@ -107,20 +107,72 @@ SIGNALS_HIGH = ["night_frac", "frac_net_datacenter", "frac_dev_emulator", "max_a
 SIGNALS_LOW = ["gap_cv_mean", "opener_diversity", "quiz_mean_log_ms", "quiz_cv", "mean_log_open_delay_s"]
 
 
-def signal_limits(F_honest: pd.DataFrame, q=0.995) -> dict:
-    """Per-signal limits: the level only 0.5% of honest account-days go beyond."""
-    lim = {f: ("high", float(np.nanquantile(F_honest[f], q))) for f in SIGNALS_HIGH}
-    lim.update({f: ("low", float(np.nanquantile(F_honest[f], 1 - q))) for f in SIGNALS_LOW})
+_CMP = {"above": np.greater, "at_or_above": np.greater_equal,
+        "below": np.less, "at_or_below": np.less_equal}
+
+
+# Signals that are shares or ratios, so they cannot go below 0 or above 1.
+BOUNDED_0_1 = {"night_frac", "frac_net_datacenter", "frac_dev_emulator", "frac_open_fast", "frac_open_same_net",
+               "frac_open_datacenter", "frac_open_desktop", "photo_near_dup_rate", "photo_exif_missing_rate",
+               "frac_rule_failed", "frac_open_by_user_device", "reciprocity", "reciprocity_strangers",
+               "opener_diversity"}
+
+
+def _one_limit(x: np.ndarray, high: bool, q: float, max_tie_rate: float, bounded: bool = False):
+    """Limit for one signal, learned from honest values only.
+
+    Bounded signals (shares, reciprocity) often have many honest values piled on the cap,
+    e.g. reciprocity = 1.0. Then the 99.5th percentile *is* the cap and "above the limit"
+    can never happen, so the signal is silently dead. In that case we flag "at or above"
+    instead, but only if few honest account-days sit there; otherwise the signal is
+    switched off and reported as such, rather than firing on lots of honest people.
+    """
+    x = x[~np.isnan(x)]
+    if len(x) == 0:
+        return ("off", float("nan"))
+    v = float(np.quantile(x, q if high else 1 - q))
+    strict, inclusive = ("above", "at_or_above") if high else ("below", "at_or_below")
+    cap = (1.0 if high else 0.0) if bounded else None
+    if cap is None or v != cap:
+        return (strict, v)          # normal case: values beyond the limit are possible
+    # The limit sits on the cap, so "beyond" is impossible and the signal would be dead.
+    if _CMP[inclusive](x, v).mean() <= max_tie_rate:
+        return (inclusive, v)
+    return ("off", v)
+
+
+def signal_limits(F_honest: pd.DataFrame, q=0.995, max_tie_rate=0.01) -> dict:
+    """Per-signal limits: the level only about 0.5% of honest account-days go beyond.
+
+    Each value is (rule, limit) with rule one of above / at_or_above / below / at_or_below / off.
+    """
+    def one(f, high):
+        return _one_limit(F_honest[f].to_numpy(dtype=float), high, q, max_tie_rate, f in BOUNDED_0_1)
+    lim = {f: one(f, True) for f in SIGNALS_HIGH}
+    lim.update({f: one(f, False) for f in SIGNALS_LOW})
     return lim
 
 
 def count_extreme(F: pd.DataFrame, limits: dict) -> np.ndarray:
     c = np.zeros(len(F), dtype=int)
-    for f, (side, v) in limits.items():
+    for f, (rule, v) in limits.items():
+        if rule == "off":
+            continue
         x = F[f].to_numpy(dtype=float)
         with np.errstate(invalid="ignore"):
-            c += np.nan_to_num(x > v if side == "high" else x < v, nan=0).astype(int)
+            c += np.nan_to_num(_CMP[rule](x, v), nan=0).astype(int)
     return c
+
+
+def limits_table(limits: dict, F_honest: pd.DataFrame) -> pd.DataFrame:
+    """How each signal's limit works, and how often it fires on honest account-days."""
+    rows = []
+    for f, (rule, v) in limits.items():
+        x = F_honest[f].to_numpy(dtype=float)
+        with np.errstate(invalid="ignore"):
+            rate = float(np.nan_to_num(_CMP[rule](x, v), nan=0).mean()) if rule != "off" else 0.0
+        rows.append({"signal": f, "rule": rule, "limit": round(v, 4), "honest days flagged (%)": round(100 * rate, 2)})
+    return pd.DataFrame(rows).set_index("signal")
 
 
 def oof_extreme(F, fold, q=0.995):

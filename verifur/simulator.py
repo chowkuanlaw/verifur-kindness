@@ -80,6 +80,9 @@ class SimConfig:
     night_shift_rate: float = 0.05      # honest shift workers active at night
     vpn_rate: float = 0.04              # honest people on a VPN (looks like a hosting network)
     fast_reader_rate: float = 0.05      # honest people who answer the quiz quickly
+    live_chat_rate: float = 0.15        # honest people who share into busy group chats: some friends open within a minute
+    live_chat_fast_share: float = 0.35  # ... and the share of their friends' opens that come that fast
+    pc_emulator_rate: float = 0.01      # honest people who sometimes use a phone emulator on their PC (e.g. for games)
 
 
 # ---------------------------------------------------------------------------------------------- personas
@@ -233,7 +236,9 @@ def _honest(w: _World, personas: pd.DataFrame):
         mobile = w.network("vpn" if rng.random() < cfg.vpn_rate else "mobile", state)
         office = rng.choice(offices[state]) if ("employed" in str(p.get("employment_status")).lower()
                                                 and rng.random() < cfg.office_share_rate) else None
-        second = w.device("desktop") if rng.random() < 0.08 else None
+        pc_emu = rng.random() < cfg.pc_emulator_rate
+        second = w.device("emulator") if pc_emu else (w.device("desktop") if rng.random() < 0.08 else None)
+        live_chat = rng.random() < cfg.live_chat_rate
         savvy, age = _savvy(p), int(p.get("age") or 40)
         p_active = float(np.clip(rng.beta(2, 5) * (0.6 + 0.8 * savvy) * (1.2 if age < 45 else 0.8), 0.03, 0.85))
         owner = _is_pet_owner(p, rng)
@@ -244,7 +249,8 @@ def _honest(w: _World, personas: pd.DataFrame):
         w.honest_meta[acct] = (phone, mobile, office)
         w.accounts[-1]["traits"] = ",".join(t for t, on in [
             ("office_team", office is not None), ("night_shift", night),
-            ("vpn", w.networks[mobile][0] == "vpn"), ("fast_reader", fast), ("shared_phone", phone_shared)] if on)
+            ("vpn", w.networks[mobile][0] == "vpn"), ("fast_reader", fast), ("shared_phone", phone_shared),
+            ("live_chat", live_chat), ("pc_emulator", pc_emu)] if on)
         friends = [(w.device(rng.choice(["android", "ios", "desktop"], p=[.7, .22, .08])),
                     w.network(rng.choice(["residential", "mobile"]),
                               state if rng.random() < 0.85 else rng.choice(STATES)))
@@ -276,7 +282,10 @@ def _honest(w: _World, personas: pd.DataFrame):
                     lam = 1.0 + 3.0 * savvy
                     for _ in range(int(rng.poisson(lam))):
                         fd, fn = friends[int(rng.integers(len(friends)))]
-                        delay_h = min(float(rng.lognormal(np.log(2.0), 1.2)), 72)
+                        if live_chat and rng.random() < cfg.live_chat_fast_share:
+                            delay_h = float(rng.uniform(8, 60)) / 3600      # friend is in the chat right now
+                        else:
+                            delay_h = min(float(rng.lognormal(np.log(2.0), 1.2)), 72)
                         w.add_open(sid, t + pd.Timedelta(hours=delay_h), fd, fn)
                     if rng.random() < cfg.honest_self_open_rate:
                         w.add_open(sid, t + pd.Timedelta(minutes=float(rng.uniform(1, 30))), dev, net)

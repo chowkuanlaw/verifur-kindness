@@ -147,6 +147,8 @@ md(r"""
 ## 7. Extreme-signal layer
 
 A supervised model learns the cheating it has seen. To catch new kinds, a second layer flags any account-day where **two or more signals are beyond what 99.5% of honest account-days show** (limits learned from honest rows only, no attack labels). Two extreme signals = hold for review; three = reject.
+
+Many signals are shares or ratios that stop at 1.0 (reciprocity, missing photo info). When lots of honest days already sit at 1.0, the 99.5% level *is* 1.0 and "beyond it" is impossible, so the signal would silently never fire. For those we flag "at 1.0" instead, but only if at most 1% of honest days sit there; otherwise the signal is switched off. The table shows the rule each signal ended up with and how often it fires on honest days.
 """)
 code(r"""
 best = "3. Boosted trees + graph features"
@@ -154,6 +156,8 @@ extreme = oof_extreme(F, fold)
 th, tr = thresholds(F, scores[best])
 hold, reject = decide(scores[best], extreme, th, tr)
 results["4. Boosted trees + graph + extreme signals"] = {**ranking_metrics(F, scores[best]), **money_outcome_flags(F, hold, reject)}
+limits_all = signal_limits(F[F.label == "honest"])
+display(limits_table(limits_all, F[F.label == "honest"]))
 pd.DataFrame(results).T.round(3)
 """)
 
@@ -224,7 +228,8 @@ th, tr = thresholds(F, scores[best])
 save_model({**exported, "signal_limits": limits}, "verifur_fraud_model.json", th, tr,
            {k: {kk: float(vv) for kk, vv in v.items()} for k, v in results.items()})
 json.dump({"personas": persona_source, "smoke_test": SMOKE_TEST,
-           "unseen_attack_test": unseen.round(4).to_dict()}, open("verifur_validation.json", "w"), indent=1)
+           "unseen_attack_test": unseen.round(4).to_dict(),
+           "signal_rules": limits_table(limits, F[F.label == "honest"]).reset_index().to_dict("records")}, open("verifur_validation.json", "w"), indent=1)
 print(f"verifur_fraud_model.json: {os.path.getsize('verifur_fraud_model.json') / 1e3:.0f} KB")
 """)
 
