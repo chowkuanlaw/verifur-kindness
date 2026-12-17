@@ -1,6 +1,7 @@
 // Database access. Uses Neon (serverless Postgres) when DATABASE_URL is set, otherwise an
 // embedded Postgres (PGlite) stored in .data/ for local development, or in memory for tests.
 import { SCHEMA } from "./schema.js";
+import { HttpError } from "./http.js";
 
 type Row = Record<string, any>;
 interface Db { query<T = Row>(sql: string, params?: unknown[]): Promise<T[]> }
@@ -14,6 +15,9 @@ async function connect(): Promise<Db> {
     const sql = neon(url);
     return { query: async (text, params = []) => (await sql.query(text, params)) as any[] };
   }
+  if (process.env.VERCEL) {
+    throw new HttpError(503, "The database isn't connected yet. Add Neon Postgres to this Vercel project (it sets DATABASE_URL).");
+  }
   const { PGlite } = await import("@electric-sql/pglite");
   const dir = process.env.VERIFUR_DB_DIR ?? ".data/pglite";
   if (dir !== "memory") (await import("node:fs")).mkdirSync(dir, { recursive: true });
@@ -23,7 +27,7 @@ async function connect(): Promise<Db> {
 }
 
 export function getDb(): Promise<Db> {
-  if (!db) db = connect();
+  if (!db) db = connect().catch((e) => { db = null; throw e; });
   return db;
 }
 
