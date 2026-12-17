@@ -1,13 +1,48 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/router?path=:path*" },
-    { "source": "/s/:id", "destination": "/api/router?share=:id" }
+  "regions": [
+    "sin1"
   ],
-  "crons": [{ "path": "/api/cron/settle", "schedule": "10 16 * * *" }],
-  "functions": { "api/router.ts": { "maxDuration": 60 } },
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "/api/router?path=:path*"
+    },
+    {
+      "source": "/s/:id",
+      "destination": "/api/router?share=:id"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/settle",
+      "schedule": "10 16 * * *"
+    }
+  ],
+  "functions": {
+    "api/router.ts": {
+      "maxDuration": 60,
+      "includeFiles": "scripts/seed_history.json.gz"
+    }
+  },
   "headers": [
-    { "source": "/models/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800, immutable" }] },
-    { "source": "/ort/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800, immutable" }] }
+    {
+      "source": "/models/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/ort/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800, immutable"
+        }
+      ]
+    }
   ]
 }

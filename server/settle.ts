@@ -1,6 +1,6 @@
 // Loads a challenge's activity, runs the rules and the fraud model, and settles account-days.
 // Every account-day is decided 48 hours after it ends (Malaysia time), exactly as validated in the notebook.
-import { one, q } from "./db.js";
+import { batchInsert, one, q } from "./db.js";
 import { newId } from "./identity.js";
 import { applyRules } from "./engine/rules.js";
 import { accountDayFeatures } from "./engine/features.js";
@@ -93,6 +93,7 @@ export async function settle(c: Challenge, opts: { now?: number; demoNow?: boole
   const m = getModel();
   const rows = accountDayFeatures(L.data, L.ruled, due).sort((x, y) => x.day - y.day);
   let remaining = c.budget_rm - Number((await one<any>(`select coalesce(sum(amount_rm), 0) as s from ledger where challenge_id = $1`, [c.id]))!.s);
+  const setRows: unknown[][] = [], ledRows: unknown[][] = [];
   for (const r of rows) {
     const s = score(m, r.features);
     const sig = extremeSignals(m, r.features);
@@ -100,36 +101,41 @@ export async function settle(c: Challenge, opts: { now?: number; demoNow?: boole
     const amount = Math.round(r.day_rule_pay_rm * 100) / 100;
     // A day worth RM0 (nothing passed the basic checks) needs no payment and no review.
     const status = amount === 0 ? "none" : decision === "pay" ? "paid" : decision === "hold" ? "held" : "rejected";
-    await q(`insert into settlements (challenge_id, account_id, day, score, signals, amount_rm, decision, status)
-             values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict do nothing`,
-           [c.id, r.account_id, r.day, s, JSON.stringify(sig), amount, decision, status]);
+    setRows.push([c.id, r.account_id, r.day, s, JSON.stringify(sig), amount, decision, status]);
     res.settled++;
     res[decision === "pay" ? "paid" : decision === "hold" ? "held" : "rejected"]++;
     if (status === "paid" && amount > 0 && remaining > 0) {
-      const paid = await payout(c, L, r.account_id, r.day, Math.min(amount, remaining));
-      remaining -= paid; res.paid_rm += paid;
+      const led = payoutRows(c, L, r.account_id, r.day, Math.min(amount, remaining));
+      const paid = led.reduce((x, l) => x + (l[6] as number), 0);
+      ledRows.push(...led); remaining -= paid; res.paid_rm += paid;
     }
   }
+  await batchInsert("settlements", ["challenge_id", "account_id", "day", "score", "signals", "amount_rm", "decision", "status"], setRows);
+  await batchInsert("ledger", ["id", "challenge_id", "shelter_id", "account_id", "day", "kind", "amount_rm"], ledRows);
+  res.paid_rm = Math.round(res.paid_rm * 100) / 100;
   return res;
 }
 
-/** Pay an account-day to the shelters its paid actions supported, in proportion. */
-export async function payout(c: Challenge, L: Loaded, accountId: string, day: number, amount: number): Promise<number> {
+/** Ledger rows paying an account-day to the shelters its paid actions supported, in proportion. */
+export function payoutRows(c: Challenge, L: Loaded, accountId: string, day: number, amount: number): unknown[][] {
   const paidActs = L.ruled.filter((a) => a.account_id === accountId && a.day === day && a.rule_pay_rm > 0);
   const total = paidActs.reduce((s, a) => s + a.rule_pay_rm, 0);
-  if (!total) return 0;
+  if (!total) return [];
   const byShelter = new Map<string, number>();
   for (const a of paidActs) {
     const sh = L.actionShelter.get(a.action_id) ?? L.accountShelter.get(accountId) ?? "bukit-ekor";
     byShelter.set(sh, (byShelter.get(sh) ?? 0) + a.rule_pay_rm);
   }
-  let paid = 0;
+  const rows: unknown[][] = [];
   for (const [sh, v] of byShelter) {
     const amt = Math.round((amount * v) / total * 100) / 100;
-    if (amt <= 0) continue;
-    await q(`insert into ledger (id, challenge_id, shelter_id, account_id, day, amount_rm, kind) values ($1,$2,$3,$4,$5,$6,'verified_payout')`,
-           [newId("led"), c.id, sh, accountId, day, amt]);
-    paid += amt;
+    if (amt > 0) rows.push([newId("led"), c.id, sh, accountId, day, "verified_payout", amt]);
   }
-  return paid;
+  return rows;
+}
+
+export async function payout(c: Challenge, L: Loaded, accountId: string, day: number, amount: number): Promise<number> {
+  const rows = payoutRows(c, L, accountId, day, amount);
+  await batchInsert("ledger", ["id", "challenge_id", "shelter_id", "account_id", "day", "kind", "amount_rm"], rows);
+  return Math.round(rows.reduce((x, r) => x + (r[6] as number), 0) * 100) / 100;
 }

@@ -132,8 +132,22 @@ test("full kindness flow", async () => {
   // visit -> Bukit Ekor (2.00), share of Comot -> Kampung Meow (0.30) + moment and quiz -> her shelter Kampung Meow (0.70)
   assert.deepEqual(led.map((r) => [r.shelter_id, Number(r.amount_rm)]), [["bukit-ekor", 2], ["kampung-meow", 1]]);
 
+  // reviewer-only demo seeding: refused without key, refused twice without reset
+  assert.equal((await aisyah.call("/api/admin/seed", {})).status, 403);
+  assert.equal((await aisyah.call("/api/admin/seed", {}, ADMIN)).status, 409);
+
   const sp = await aisyah.call("/api/sponsor");
   assert.equal(sp.status, 200);
   assert.equal(sp.json.money.paid_rm >= 3, true);
   assert.equal((await aisyah.call("/api/shelter?id=kampung-meow")).json.feed.length >= 1, true);
+});
+
+test("reviewer can reset and reload the demo data with simulated history", async () => {
+  const c = new Client("9.9.9.9");
+  const r = await c.call("/api/admin/seed", { reset: true }, ADMIN);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok(r.json.log.some((l: string) => l.startsWith("Settled")), r.json.log.join("\n"));
+  const sp = await c.call("/api/sponsor");
+  assert.ok(sp.json.simulated.cheat_rm > 0);
+  assert.ok(sp.json.money.paid_rm > 500);
 });

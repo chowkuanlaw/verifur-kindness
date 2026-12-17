@@ -40,8 +40,31 @@ async function render() {
     if (typeof html === "string") { app.innerHTML = html; wire(path); }
     window.scrollTo(0, 0);
   } catch (e) {
-    app.innerHTML = `<section class="card"><h2>Something went wrong</h2><p>${esc((e as Error).message)}</p></section>`;
+    const msg = (e as Error).message;
+    if (/No challenge found/.test(msg)) return setupView();
+    app.innerHTML = `<section class="card"><h2>Something went wrong</h2><p>${esc(msg)}</p></section>`;
   }
+}
+
+/** Empty database: let the reviewer load the fictional demo challenge and the simulated history. */
+function setupView() {
+  app.innerHTML = `<section class="card"><h2>Set up the demo</h2>
+    <p>The database is connected but empty. Load the fictional demo challenge, shelters and pets, plus three weeks of simulated activity.</p>
+    <form id="f-seed"><label>Reviewer key<input name="key" type="password" required></label>
+    <button class="btn">Load demo data</button><p class="err" role="alert"></p><pre class="small" id="seed-log"></pre></form></section>`;
+  const f = app.querySelector<HTMLFormElement>("#f-seed")!;
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const key = String(new FormData(f).get("key"));
+    const btn = f.querySelector("button")!;
+    btn.disabled = true; btn.textContent = "Loading… (up to a minute)";
+    try {
+      const r = await api<any>("admin/seed", {}, { "x-admin-key": key });
+      sessionStorage.setItem("vf_admin", key);
+      app.querySelector("#seed-log")!.textContent = r.log.join("\n");
+      setTimeout(() => { location.hash = "#/sponsor"; render(); }, 1500);
+    } catch (err) { f.querySelector(".err")!.textContent = (err as Error).message; btn.disabled = false; btn.textContent = "Load demo data"; }
+  });
 }
 window.addEventListener("hashchange", render);
 render();

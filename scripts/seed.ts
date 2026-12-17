@@ -5,9 +5,11 @@
 //   DATABASE_URL=... npm run seed   # Neon / Postgres
 //   npm run seed -- --reset         # wipe everything first
 import { gunzipSync } from "node:zlib";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
-import { migrate, q } from "../server/db.js";
+import { batchInsert, migrate, q } from "../server/db.js";
 import { DEMO_CHALLENGE, DEMO_PETS, DEMO_SHELTERS } from "../server/demo.js";
 import { getChallenge, settle } from "../server/settle.js";
 import { DAY_MS, MYT_OFFSET_MS } from "../server/engine/types.js";
@@ -17,27 +19,19 @@ import { pathToFileURL } from "node:url";
 let args = new Set(process.argv.slice(2));
 const HISTORY_DAYS = 21;
 
-async function batchInsert(table: string, cols: string[], rows: unknown[][]) {
-  const per = Math.floor(30000 / cols.length);
-  for (let i = 0; i < rows.length; i += per) {
-    const chunk = rows.slice(i, i + per);
-    const params: unknown[] = [];
-    const values = chunk.map((r) => `(${r.map((v) => { params.push(v); return `$${params.length}`; }).join(",")})`).join(",");
-    await q(`insert into ${table} (${cols.join(",")}) values ${values} on conflict do nothing`, params);
-  }
-}
-
 const NAMES = ["Aisyah", "Wei Jie", "Priya", "Hafiz", "Mei Ling", "Arjun", "Nurul", "Jason", "Siti", "Kumar", "Farah", "Daniel",
   "Hui Min", "Amir", "Kavitha", "Zul", "Grace", "Irfan", "Yasmin", "Ken", "Liyana", "Ravi", "Sofia", "Hakim"];
 
-export async function seed(flags: string[] = []) {
+export async function seed(flags: string[] = []): Promise<string[]> {
+  const log: string[] = [];
+  const say = (...xs: unknown[]) => { const line = xs.join(" "); log.push(line); console.log(line); };
   args = new Set(flags);
   if (args.has("--reset")) {
     for (const t of ["ledger", "settlements", "opens", "actions", "login_codes", "accounts", "devices", "networks", "pets", "shelters", "challenges"])
       await q(`drop table if exists ${t} cascade`);
-    console.log("Reset: dropped all tables");
+    say("Reset: dropped all tables");
   }
-  await migrate();
+  await migrate(args.has("--reset"));
 
   // Malaysia-time "today"; the challenge started HISTORY_DAYS ago so it is mid-way through.
   const todayMyt = Math.floor((Date.now() + MYT_OFFSET_MS) / DAY_MS) * DAY_MS;
@@ -52,10 +46,13 @@ export async function seed(flags: string[] = []) {
   await batchInsert("pets", ["id", "shelter_id", "name", "species", "age_text", "blurb", "colour"],
     DEMO_PETS.map((p) => [p.id, p.shelter_id, p.name, p.species, p.age_text, p.blurb, p.colour]));
   const c = await getChallenge(DEMO_CHALLENGE.id);
-  console.log(`Challenge ${c.name}: ${c.start_date} to ${c.end_date}`);
+  say(`Challenge ${c.name}: ${c.start_date} to ${c.end_date}`);
 
   if (!args.has("--no-history")) {
-    const sim = JSON.parse(gunzipSync(readFileSync(new URL("./seed_history.json.gz", import.meta.url))).toString());
+    // Next to this file locally; under the project root on Vercel (included via vercel.json).
+    const here = fileURLToPath(new URL("./seed_history.json.gz", import.meta.url));
+    const path = existsSync(here) ? here : join(process.cwd(), "scripts", "seed_history.json.gz");
+    const sim = JSON.parse(gunzipSync(readFileSync(path)).toString());
     const shift = startMyt - sim.t0;                                   // simulated day 0 -> challenge day 0
     const toUtc = (simMs: number) => new Date(simMs + shift - MYT_OFFSET_MS);
     let r = 1;
@@ -83,12 +80,13 @@ export async function seed(flags: string[] = []) {
     const opens = sim.opens.filter((o: any) => kept.has(o.share_id) && o.ts + shift < Date.now() + MYT_OFFSET_MS);
     await batchInsert("opens", ["id", "share_id", "ts", "device_id", "net_id"],
       opens.map((o: any, i: number) => [`sim_o${i}`, `sim_${o.share_id}`, toUtc(o.ts), `sim_${o.device_id}`, `sim_${o.net_id}`]));
-    console.log(`Simulated history: ${sim.accounts.length} accounts, ${acts.length} actions, ${opens.length} link opens`);
+    say(`Simulated history: ${sim.accounts.length} accounts, ${acts.length} actions, ${opens.length} link opens`);
     const t = Date.now();
     const res = await settle(c);
-    console.log(`Settled ${res.settled} account-days up to day ${res.due_up_to_day} in ${((Date.now() - t) / 1000).toFixed(1)} s:`,
+    say(`Settled ${res.settled} account-days up to day ${res.due_up_to_day} in ${((Date.now() - t) / 1000).toFixed(1)} s:`,
       `${res.paid} paid, ${res.held} held, ${res.rejected} rejected, RM${res.paid_rm.toFixed(2)} to shelters`);
   }
+  return log;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

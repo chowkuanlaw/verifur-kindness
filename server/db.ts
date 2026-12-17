@@ -40,8 +40,8 @@ export async function one<T = Row>(sql: string, params: unknown[] = []): Promise
 }
 
 let migrated = false;
-export async function migrate(): Promise<void> {
-  if (migrated) return;
+export async function migrate(force = false): Promise<void> {
+  if (migrated && !force) return;
   const statements = SCHEMA
     .split(/;\s*\n/).map((s) => s.replace(/--.*$/gm, "").trim()).filter(Boolean);
   for (const s of statements) await q(s);
@@ -50,3 +50,14 @@ export async function migrate(): Promise<void> {
 
 /** For tests: forget the connection so the next call opens a fresh database. */
 export function resetDbForTests() { db = null; migrated = false; }
+
+/** Multi-row insert in chunks (one round trip per chunk, important over Neon's HTTP driver). */
+export async function batchInsert(table: string, cols: string[], rows: unknown[][], onConflict = "on conflict do nothing") {
+  const per = Math.max(1, Math.floor(30000 / cols.length));
+  for (let i = 0; i < rows.length; i += per) {
+    const chunk = rows.slice(i, i + per);
+    const params: unknown[] = [];
+    const values = chunk.map((r) => `(${r.map((v) => { params.push(v); return `$${params.length}`; }).join(",")})`).join(",");
+    await q(`insert into ${table} (${cols.join(",")}) values ${values} ${onConflict}`, params);
+  }
+}

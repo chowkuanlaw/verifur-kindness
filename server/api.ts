@@ -337,6 +337,19 @@ const routes: Record<string, Handler> = {
     sendJson(res, 200, await settle(await getChallenge(), { demoNow: !!b.demo_now }));
   },
 
+  "POST admin/seed": async (req, res) => {
+    // Loads the fictional demo challenge and the simulated history into an empty database (demo only).
+    requireAdmin(req);
+    if (!isDemoMode()) throw new HttpError(400, "Seeding is only available in demo mode.");
+    const b = await readJson(req);
+    const has = await one<any>(`select count(*) n from challenges`);
+    if (Number(has?.n ?? 0) > 0 && !b.reset) throw new HttpError(409, "Demo data is already loaded. Send reset: true to wipe and reload.");
+    const { seed } = await import("../scripts/seed.js");
+    const log = await seed(b.reset ? ["--reset"] : []);
+    invalidateCache();
+    sendJson(res, 200, { ok: true, log });
+  },
+
   "GET admin/qr": async (req, res) => {
     requireAdmin(req);
     const date = todayMyt();
