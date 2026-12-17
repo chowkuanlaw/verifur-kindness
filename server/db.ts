@@ -9,7 +9,9 @@ interface Db { query<T = Row>(sql: string, params?: unknown[]): Promise<T[]> }
 let db: Promise<Db> | null = null;
 
 async function connect(): Promise<Db> {
-  const url = process.env.DATABASE_URL;
+  // Neon via the Vercel Marketplace sets DATABASE_URL (or <PREFIX>_DATABASE_URL / POSTGRES_URL with a custom prefix).
+  const url = process.env.DATABASE_URL ?? process.env.POSTGRES_URL ??
+    Object.entries(process.env).find(([k, v]) => /_(DATABASE_URL|POSTGRES_URL)$/.test(k) && v)?.[1];
   if (url) {
     const { neon } = await import("@neondatabase/serverless");
     const sql = neon(url);
