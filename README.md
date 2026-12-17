@@ -5,7 +5,7 @@
 Entry for the [PetFinder.my – AI Fur Good](https://www.kaggle.com/competitions/petfinder-ai-fur-good) Kaggle hackathon, targeting the Community Engagement Award.
 
 - Kaggle Notebook: _add link_
-- Live demo: _add link_
+- Live demo: https://verifur-kindness.vercel.app (reviewer key for the demo: `demo-admin`)
 - Demo video: _add link_
 
 ## The app
