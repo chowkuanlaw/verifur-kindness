@@ -8,6 +8,48 @@ Entry for the [PetFinder.my – AI Fur Good](https://www.kaggle.com/competitions
 - Live demo: _add link_
 - Demo video: _add link_
 
+## The app
+
+A mobile-first web app (Vite + TypeScript) with one serverless API function on Vercel and a Postgres database.
+
+- **Join** with an email code, then do kindness actions: share a rescue pet (paid when 2 different people open the link within 48 hours), post a pet moment (cat-or-dog check, duplicate-photo hash and photo time run on the phone), a 5-question myth quiz, or a shelter visit (daily QR code + location).
+- **Settlement**: 48 hours after each day ends, the server runs the same rules, 30 features, boosted-trees model and extreme-signal check as the notebook, then pays, holds or rejects the day. Paid money is split across the shelters the actions supported and written to a ledger.
+- **Fair by design**: every held or rejected day shows plain-language reasons and can be appealed; a reviewer queue decides grey cases.
+- **Sponsor dashboard**: money released, stopped and in review, verified actions, shelters funded, daily chart, and a check on the simulated history.
+
+The TypeScript engine (`server/engine/`) is tested against the Python engine (`tests/parity.test.ts`): identical rule decisions on 3,824 actions, and identical features, scores and extreme signals on 1,302 account-days.
+
+### Run locally
+
+```bash
+npm install
+npm run seed      # fictional challenge, shelters, pets + 3 weeks of simulated history
+npm run dev       # http://localhost:5173 (reviewer key: demo-admin)
+npm test          # parity test + end-to-end API test
+```
+
+### Deploy (Vercel + Neon)
+
+1. Import the repo in Vercel (framework: Vite).
+2. Add a Neon Postgres database from the Vercel Marketplace (sets `DATABASE_URL`).
+3. Set `SESSION_SECRET`, `ADMIN_KEY` and `CRON_SECRET` (see `.env.example`).
+4. Seed once from your machine: `DATABASE_URL=... npm run seed`.
+5. The nightly cron (`vercel.json`) settles due days at 00:10 Malaysia time.
+
+To install a new model from Kaggle: `node scripts/import-model.mjs path/to/verifur_fraud_model.json`, then rerun `npm test`.
+
+### Simulated hooks and honest limits
+
+| Part | Status |
+|---|---|
+| Sponsor money and shelter payouts | **Simulated**: ledger only, no real payment rails |
+| Sign-in email | Simulated in demo mode (code shown on screen); real email via Resend when configured |
+| Shelter visits | Real QR + location check; demo mode can simulate a visit (labelled in the data) |
+| Hosting/VPN network detection | Short list of cloud IP ranges; production would use an IP-to-ASN database |
+| Cat-or-dog check | Runs in the browser when `public/models/petcheck.onnx` is installed (exported on Kaggle) |
+| Trust boundary | The pet check and photo hash run on the phone, so a modified app could fake them; the fraud model still sees the account's behaviour. A production version would re-check photos on the server |
+| Scale | Settlement loads one challenge's activity into memory: fine for tens of thousands of actions |
+
 ## What is here
 
 | Path | What it does |
@@ -18,6 +60,11 @@ Entry for the [PetFinder.my – AI Fur Good](https://www.kaggle.com/competitions
 | `notebook/build_notebook.py` | Builds the self-contained Kaggle notebook from the package |
 | `notebook/verifur_fraud_model.ipynb` | The Kaggle notebook |
 | `docs/ATTACKS.md` | The attack recipes and their settings |
+| `server/engine/` | TypeScript port of the rules, features and model scorer used live |
+| `server/api.ts`, `server/settle.ts` | API routes, share-link tracking, settlement, ledger, appeals, dashboards |
+| `src/` | The web app |
+| `scripts/seed.ts` | Demo data and simulated history |
+| `tests/` | Python-vs-TypeScript parity test and end-to-end API test |
 
 ## Run
 

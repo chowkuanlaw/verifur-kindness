@@ -1,0 +1,85 @@
+// Photo checks that run on the phone: cat-or-dog check, a perceptual hash for duplicate detection,
+// the time the photo was taken (EXIF), and a small preview. The full photo never leaves the device.
+import exifr from "exifr";
+
+export async function loadImage(file: File): Promise<ImageBitmap> {
+  return createImageBitmap(file, { imageOrientation: "from-image" });
+}
+
+function canvas(w: number, h: number) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  return [c, c.getContext("2d", { willReadFrequently: true })!] as const;
+}
+
+/** 64-bit difference hash: shrink to 9x8 grey, compare each pixel with its right neighbour. */
+export function dHash(img: ImageBitmap): string {
+  const [, ctx] = canvas(9, 8);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, 9, 8);
+  const d = ctx.getImageData(0, 0, 9, 8).data;
+  const grey = (x: number, y: number) => { const i = (y * 9 + x) * 4; return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; };
+  let hi = 0, lo = 0;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const bit = grey(x, y) > grey(x + 1, y) ? 1 : 0;
+    const k = y * 8 + x;
+    if (k < 32) hi = (hi << 1) | bit; else lo = (lo << 1) | bit;
+  }
+  return (hi >>> 0).toString(16).padStart(8, "0") + (lo >>> 0).toString(16).padStart(8, "0");
+}
+
+/** A small JPEG preview for the shelter feed (about 20-40 KB). */
+export function thumbnail(img: ImageBitmap, max = 360): string {
+  const s = Math.min(1, max / Math.max(img.width, img.height));
+  const [c, ctx] = canvas(Math.round(img.width * s), Math.round(img.height * s));
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  for (const qual of [0.75, 0.6, 0.45]) {
+    const url = c.toDataURL("image/jpeg", qual);
+    if (url.length < 110_000) return url;
+  }
+  return c.toDataURL("image/jpeg", 0.35);
+}
+
+/** "YYYY:MM:DD HH:MM:SS" from the camera, or null when the photo has no camera time. */
+export async function exifTime(file: File): Promise<string | null> {
+  try {
+    const t = await exifr.parse(file, { pick: ["DateTimeOriginal", "CreateDate"], reviveValues: false });
+    const v = t?.DateTimeOriginal ?? t?.CreateDate;
+    return typeof v === "string" && /^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}/.test(v) ? v.slice(0, 19) : null;
+  } catch { return null; }
+}
+
+// ---------------------------------------------------------------- cat-or-dog check (ONNX, in the browser)
+interface PetCheckCard { file: string; input_size: number; threshold: number }
+let petCard: PetCheckCard | null | undefined;
+let session: any = null;
+
+export async function petCheckAvailable(): Promise<boolean> {
+  if (petCard === undefined) {
+    try {
+      const r = await fetch("/models/petcheck.json");
+      petCard = r.ok ? ((await r.json()) as PetCheckCard) : null;
+    } catch { petCard = null; }
+  }
+  return petCard !== null;
+}
+
+/** Probability (0..1) that the photo shows a cat or dog; null when the model is not installed. */
+export async function petProbability(img: ImageBitmap): Promise<number | null> {
+  if (!(await petCheckAvailable()) || !petCard) return null;
+  const ort = await import("onnxruntime-web");
+  if (import.meta.env.PROD) ort.env.wasm.wasmPaths = "/ort/";
+  if (!session) session = await ort.InferenceSession.create(`/models/${petCard.file}`, { executionProviders: ["wasm"] });
+  const size = petCard.input_size;
+  const [, ctx] = canvas(size, size);
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
+  const s = Math.max(img.width, img.height), dw = (img.width / s) * size, dh = (img.height / s) * size;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+  const { data } = ctx.getImageData(0, 0, size, size);
+  const plane = size * size, x = new Float32Array(3 * plane);
+  for (let i = 0; i < plane; i++) { x[i] = data[i * 4] / 255; x[plane + i] = data[i * 4 + 1] / 255; x[2 * plane + i] = data[i * 4 + 2] / 255; }
+  const out = await session.run({ image: new ort.Tensor("float32", x, [1, 3, size, size]) });
+  return Number(out.pet.data[0]);
+}

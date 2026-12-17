@@ -1,0 +1,6 @@
+notebook
+verifur
+tests/fixtures
+docs
+*.ipynb
+.data

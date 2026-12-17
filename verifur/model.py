@@ -240,7 +240,18 @@ def score_exported(model: dict, X: pd.DataFrame) -> np.ndarray:
     return out
 
 
+def _json_safe(x):
+    """Strict JSON: JavaScript's JSON.parse rejects Infinity and NaN, which json.dump writes by default."""
+    if isinstance(x, float):
+        return None if math.isnan(x) else (1e308 if x == math.inf else (-1e308 if x == -math.inf else x))
+    if isinstance(x, dict):
+        return {k: _json_safe(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_json_safe(v) for v in x]
+    return x
+
+
 def save_model(model: dict, path, t_hold, t_reject, metrics: dict):
     model = dict(model, thresholds={"hold": t_hold, "reject": t_reject}, validation=metrics)
     with open(path, "w") as f:
-        json.dump(model, f)
+        json.dump(_json_safe(model), f, allow_nan=False)

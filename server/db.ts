@@ -1,0 +1,48 @@
+// Database access. Uses Neon (serverless Postgres) when DATABASE_URL is set, otherwise an
+// embedded Postgres (PGlite) stored in .data/ for local development, or in memory for tests.
+import { SCHEMA } from "./schema.js";
+
+type Row = Record<string, any>;
+interface Db { query<T = Row>(sql: string, params?: unknown[]): Promise<T[]> }
+
+let db: Promise<Db> | null = null;
+
+async function connect(): Promise<Db> {
+  const url = process.env.DATABASE_URL;
+  if (url) {
+    const { neon } = await import("@neondatabase/serverless");
+    const sql = neon(url);
+    return { query: async (text, params = []) => (await sql.query(text, params)) as any[] };
+  }
+  const { PGlite } = await import("@electric-sql/pglite");
+  const dir = process.env.VERIFUR_DB_DIR ?? ".data/pglite";
+  if (dir !== "memory") (await import("node:fs")).mkdirSync(dir, { recursive: true });
+  const pg = dir === "memory" ? new PGlite() : new PGlite(dir);
+  await pg.waitReady;
+  return { query: async (text, params = []) => (await pg.query(text, params as any[])).rows as any[] };
+}
+
+export function getDb(): Promise<Db> {
+  if (!db) db = connect();
+  return db;
+}
+
+export async function q<T = Row>(sql: string, params: unknown[] = []): Promise<T[]> {
+  return (await getDb()).query<T>(sql, params);
+}
+
+export async function one<T = Row>(sql: string, params: unknown[] = []): Promise<T | undefined> {
+  return (await q<T>(sql, params))[0];
+}
+
+let migrated = false;
+export async function migrate(): Promise<void> {
+  if (migrated) return;
+  const statements = SCHEMA
+    .split(/;\s*\n/).map((s) => s.replace(/--.*$/gm, "").trim()).filter(Boolean);
+  for (const s of statements) await q(s);
+  migrated = true;
+}
+
+/** For tests: forget the connection so the next call opens a fresh database. */
+export function resetDbForTests() { db = null; migrated = false; }
