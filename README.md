@@ -13,7 +13,7 @@ Entry for the [PetFinder.my – AI Fur Good](https://www.kaggle.com/competitions
 A mobile-first web app (Vite + TypeScript) with one serverless API function on Vercel and a Postgres database.
 
 - **Join** with an email code, then do kindness actions: share a rescue pet (paid when 2 different people open the link within 48 hours), post a pet moment (cat-or-dog check, duplicate-photo hash and photo time run on the phone), a 5-question myth quiz, or a shelter visit (daily QR code + location).
-- **Settlement**: 48 hours after each day ends, the server runs the same rules, 30 features, boosted-trees model and extreme-signal check as the notebook, then pays, holds or rejects the day. Paid money is split across the shelters the actions supported and written to a ledger.
+- **Settlement**: 48 hours after each day ends, the server runs the same rules, 34 features, boosted-trees model and extreme-signal check as the notebook, then pays, holds or rejects the day. Paid money is split across the shelters the actions supported and written to a ledger.
 - **Fair by design**: every held or rejected day shows plain-language reasons and can be appealed; a reviewer queue decides grey cases.
 - **Sponsor dashboard**: money released, stopped and in review, verified actions, shelters funded, daily chart, and a check on the simulated history.
 
@@ -55,7 +55,7 @@ To install a new model from Kaggle: `node scripts/import-model.mjs path/to/verif
 | Path | What it does |
 |---|---|
 | `verifur/simulator.py` | Attack simulator: honest participants from [Malaysia-Personas-1m](https://huggingface.co/datasets/Chowkuan/Malaysia-Personas-1m), six documented cheating strategies, honest look-alikes |
-| `verifur/features.py` | Rules-only verification (baseline) and 30 account-day fraud features, computed with no look-ahead |
+| `verifur/features.py` | Rules-only verification (baseline) and 34 account-day fraud features (including 4 ring features), computed with no look-ahead |
 | `verifur/model.py` | Model ladder, grouped cross-validation, extreme-signal layer, money metrics, JSON export and pure-Python scorer |
 | `notebook/build_notebook.py` | Builds the self-contained Kaggle notebook from the package |
 | `notebook/verifur_fraud_model.ipynb` | The Kaggle notebook |

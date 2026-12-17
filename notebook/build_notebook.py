@@ -117,14 +117,20 @@ paid.sort_values(ascending=False).to_frame("RM paid under rules only").round(0)
 md(r"""
 ## 5. Account-day features
 
-The server makes its decision for each account and day **48 hours after the day ends** (the hold period), using only what it knows by then. 30 features in four groups: timing (night activity, regularity), devices and networks (emulators, hosting networks, how many accounts share a device), link opens (speed, same-network opens, opener variety) and **graph** features (opens from other users' phones, mutual opening, mutual opening between people who never share a network).
+The server makes its decision for each account and day **48 hours after the day ends** (the hold period), using only what it knows by then. 34 features in four groups: timing (night activity, regularity), devices and networks (emulators, hosting networks, how many accounts share a device), link opens (speed, same-network opens, opener variety) and **graph** features (opens from other users' phones, mutual opening, mutual opening between people who never share a network).
+
+Four of the graph features target **rings**, the hardest cheat in the v2 run (only 37% caught when unseen). A ring is a closed group of strangers who open each other's links every day. Honest look-alikes are colleagues on a shared office network and the odd friend who also plays. So we measure:
+- **stranger partners**: how many people with no shared network you and they both open each other's links;
+- **circle closure**: with 3 or more such partners, how many of them also open *each other's* links;
+- **partner repeat days**: the most days any one partner has opened your links;
+- **closed-circle partners**: the stranger-partner count, but only when at least 95% of your link opens come from other participants. Honest people mostly share with friends who don't use the app; a ring has no outsiders.
 """)
 code(r"""
 t0 = time.time()
 F = account_day_features(sim, acts)
 print(f"{len(F):,} account-days, {F.is_fraud.mean():.1%} with cheating, built in {time.time() - t0:.0f}s")
-F.groupby("label")[["night_frac", "frac_net_datacenter", "frac_open_fast", "reciprocity", "reciprocity_strangers",
-                    "photo_near_dup_rate"]].mean().round(2)
+F.groupby("label")[["night_frac", "frac_net_datacenter", "frac_open_fast", "reciprocity_strangers",
+                    "stranger_partners", "circle_closure", "closed_circle_partners", "photo_near_dup_rate"]].mean().round(2)
 """)
 
 md(r"""
@@ -241,7 +247,7 @@ Fill in from the outputs above:
 - Final system: RM… per RM1,000, with …% of honest money delayed for review and …% rejected.
 - Unseen attacks: … caught by the model alone, … with the extreme-signal layer. Hardest: …
 
-**Limits.** The cheating here is simulated from documented recipes, so scores on *seen* attacks are optimistic; the unseen-attack test and the real red-team test (next version) are the numbers to trust. Office teams are the honest group most like a ring. Photo checks (cat-and-dog model, duplicate hash) are validated separately.
+**Limits.** The cheating here is simulated from documented recipes, so scores on *seen* attacks are optimistic; the unseen-attack test and the real red-team test (next version) are the numbers to trust. Office teams are the honest group most like a ring. The closed-circle signal assumes a ring cannot get outsiders to open its links; a ring that pays outsiders to open, or that spreads over months, would weaken it, which is what the red team will test. Photo checks (cat-and-dog model, duplicate hash) are validated separately.
 """)
 
 nb["cells"] = C

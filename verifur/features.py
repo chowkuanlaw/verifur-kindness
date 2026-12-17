@@ -82,6 +82,10 @@ FEATURES_BASE = [
     "photo_near_dup_rate", "photo_exif_missing_rate", "photo_mean_age_h", "quiz_mean_log_ms", "quiz_cv",
     "frac_rule_failed"]
 FEATURES_GRAPH = ["frac_open_by_user_device", "reciprocity", "reciprocity_strangers", "out_opens_per_active_day"]
+# Ring features: a closed group of strangers (no shared network) opening each other's links, day after day.
+FEATURES_RING = ["stranger_partners", "circle_closure", "partner_repeat_days", "closed_circle_partners"]
+CLOSED_CIRCLE_MIN_USER_OPENS = 0.95   # rings cannot get outsiders to open their links
+FEATURES_GRAPH = FEATURES_GRAPH + FEATURES_RING
 FEATURES = FEATURES_BASE + FEATURES_GRAPH
 
 
@@ -118,6 +122,14 @@ def account_day_features(sim: dict, acts: pd.DataFrame) -> pd.DataFrame:
     acct_nets = net_first.groupby("account_id")[["net_id", "day"]].apply(lambda x: list(zip(x.net_id, x.day))).to_dict()
     def nets_to(acc, d):
         return {n for n, dd in acct_nets.get(acc, []) if dd <= d}
+    # Who-opens-whom between accounts, with the first day each pair is known (share day <= d, open known by d + 2).
+    ue = o[o.opener_acct.notna() & (o.opener_acct != o.account_id)]
+    known = np.maximum(ue.day.to_numpy(), ue.avail_day.to_numpy() - 2)
+    pair_known = {}
+    for x, y, k in zip(ue.opener_acct.to_numpy(), ue.account_id.to_numpy(), known):
+        key = (x, y) if x < y else (y, x)
+        if k < pair_known.get(key, 1 << 30):
+            pair_known[key] = int(k)
     empty_o = o.iloc[0:0]
     o_by_sharer = dict(tuple(o.groupby("account_id")))
     o_by_opener = dict(tuple(o[o.opener_acct.notna() & (o.opener_acct != o.account_id)].groupby("opener_acct")))
@@ -148,7 +160,15 @@ def account_day_features(sim: dict, acts: pd.DataFrame) -> pd.DataFrame:
             i_opened = set(out_h.account_id)
             mutual = opened_me & i_opened
             my_nets_d = nets_to(acct, d)
-            mutual_strangers = [b for b in mutual if not (nets_to(b, d) & my_nets_d)]
+            mutual_strangers = sorted(b for b in mutual if not (nets_to(b, d) & my_nets_d))
+            n_ms = len(mutual_strangers)
+            if n_ms >= 3:   # with only 2 partners, "they know each other" is too common among honest friends
+                links = sum(1 for i in range(n_ms) for j in range(i + 1, n_ms)
+                            if pair_known.get((mutual_strangers[i], mutual_strangers[j]), 1 << 30) <= d)
+                closure = links / (n_ms * (n_ms - 1) / 2)
+            else:
+                closure = 0.0
+            repeat = int(ho[ho.opener_acct.isin(mutual_strangers)].groupby("opener_acct").day.nunique().max()) if n_ms else 0
             rows.append({
                 "account_id": acct, "day": d,
                 "account_age_days": d - g.day.min() + 1, "active_days": act_days,
@@ -180,6 +200,8 @@ def account_day_features(sim: dict, acts: pd.DataFrame) -> pd.DataFrame:
                 "reciprocity": len(mutual) / len(opened_me) if opened_me else 0.0,
                 "reciprocity_strangers": len(mutual_strangers) / len(opened_me) if opened_me else 0.0,
                 "out_opens_per_active_day": len(out_h) / act_days,
+                "stranger_partners": n_ms, "circle_closure": closure, "partner_repeat_days": repeat,
+                "closed_circle_partners": n_ms if len(ho) and ho.by_user_device.mean() >= CLOSED_CIRCLE_MIN_USER_OPENS else 0,
                 "day_rule_pay_rm": float(today.rule_pay_rm.sum()),
                 "day_fraud_pay_rm": float(today.loc[today.is_fraud == 1, "rule_pay_rm"].sum()),
                 "is_fraud": int(today.is_fraud.max()),

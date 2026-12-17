@@ -10,8 +10,11 @@ export const FEATURES_BASE = [
   "frac_open_same_net", "frac_open_datacenter", "opener_diversity", "frac_open_desktop",
   "photo_near_dup_rate", "photo_exif_missing_rate", "photo_mean_age_h", "quiz_mean_log_ms", "quiz_cv",
   "frac_rule_failed"] as const;
+// Ring features: a closed group of strangers (no shared network) opening each other's links, day after day.
+export const FEATURES_RING = ["stranger_partners", "circle_closure", "partner_repeat_days", "closed_circle_partners"] as const;
+export const CLOSED_CIRCLE_MIN_USER_OPENS = 0.95;   // rings cannot get outsiders to open their links
 export const FEATURES_GRAPH = ["frac_open_by_user_device", "reciprocity", "reciprocity_strangers",
-  "out_opens_per_active_day"] as const;
+  "out_opens_per_active_day", ...FEATURES_RING] as const;
 export const FEATURES = [...FEATURES_BASE, ...FEATURES_GRAPH];
 
 export interface AccountDay {
@@ -99,6 +102,16 @@ export function accountDayFeatures(data: EngineData, acts: RuledAction[], only?:
     }
   }
 
+  // Who-opens-whom between accounts, with the first day each pair is known (share day <= d, open known by d + 2).
+  const pairKnown = new Map<string, number>();
+  for (const o of openRows) {
+    if (o.opener_acct === undefined || o.opener_acct === o.account_id) continue;
+    const [x, y] = o.opener_acct < o.account_id ? [o.opener_acct, o.account_id] : [o.account_id, o.opener_acct];
+    const key = `${x}\u0000${y}`;
+    const k = Math.max(o.day, o.avail_day - 2);
+    if (k < (pairKnown.get(key) ?? Infinity)) pairKnown.set(key, k);
+  }
+
   const byAcct = new Map<string, RuledAction[]>();
   for (const a of sorted) {
     if (!byAcct.has(a.account_id)) byAcct.set(a.account_id, []);
@@ -151,7 +164,24 @@ export function accountDayFeatures(data: EngineData, acts: RuledAction[], only?:
       const iOpened = new Set(outH.map((o) => o.account_id));
       const mutual = [...openedMe].filter((b) => iOpened.has(b));
       const myNetsD = netsTo(acct, d);
-      const mutualStrangers = mutual.filter((b) => ![...netsTo(b, d)].some((n) => myNetsD.has(n)));
+      const mutualStrangers = mutual.filter((b) => ![...netsTo(b, d)].some((n) => myNetsD.has(n)))
+        .sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+      const nMs = mutualStrangers.length;
+      let closure = 0;
+      if (nMs >= 3) {   // with only 2 partners, "they know each other" is too common among honest friends
+        let links = 0;
+        for (let i = 0; i < nMs; i++) for (let j = i + 1; j < nMs; j++)
+          if ((pairKnown.get(`${mutualStrangers[i]}\u0000${mutualStrangers[j]}`) ?? Infinity) <= d) links++;
+        closure = links / ((nMs * (nMs - 1)) / 2);
+      }
+      const msSet = new Set(mutualStrangers);
+      const partnerDays = new Map<string, Set<number>>();
+      for (const o of ho) if (o.opener_acct !== undefined && msSet.has(o.opener_acct)) {
+        if (!partnerDays.has(o.opener_acct)) partnerDays.set(o.opener_acct, new Set());
+        partnerDays.get(o.opener_acct)!.add(o.day);
+      }
+      const repeat = Math.max(0, ...[...partnerDays.values()].map((x) => x.size));
+      const userOpenShare = ho.length ? mean(ho.map((o) => o.by_user_device)) : NaN;
       const hourCounts = new Array(24).fill(0);
       for (const a of h) hourCounts[new Date(a.ts).getUTCHours()]++;
       const frac = (xs: unknown[], pred: (x: any) => boolean) => (xs.length ? xs.filter(pred).length / xs.length : NaN);
@@ -183,10 +213,14 @@ export function accountDayFeatures(data: EngineData, acts: RuledAction[], only?:
         quiz_mean_log_ms: qz.length ? meanSkipNaN(qz.map((a) => (a.quiz_mean_ms ? Math.log(a.quiz_mean_ms) : NaN))) : NaN,
         quiz_cv: qz.length ? meanSkipNaN(qz.map((a) => (a.quiz_sd_ms ?? NaN) / (a.quiz_mean_ms ?? NaN))) : NaN,
         frac_rule_failed: 1 - mean(h.map((a) => a.rule_ok)),
-        frac_open_by_user_device: ho.length ? mean(ho.map((o) => o.by_user_device)) : NaN,
+        frac_open_by_user_device: userOpenShare,
         reciprocity: openedMe.size ? mutual.length / openedMe.size : 0,
         reciprocity_strangers: openedMe.size ? mutualStrangers.length / openedMe.size : 0,
         out_opens_per_active_day: outH.length / actDays,
+        stranger_partners: nMs,
+        circle_closure: closure,
+        partner_repeat_days: repeat,
+        closed_circle_partners: ho.length && userOpenShare >= CLOSED_CIRCLE_MIN_USER_OPENS ? nMs : 0,
       };
       rows.push({
         account_id: acct, day: d, features: f,

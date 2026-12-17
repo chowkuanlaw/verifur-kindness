@@ -8,7 +8,8 @@ import { parseModel, score, extremeSignals } from "../server/engine/scorer";
 import type { EngineData } from "../server/engine/types";
 
 const fx = JSON.parse(readFileSync("tests/fixtures/parity_small.json", "utf8"));
-const model = parseModel(readFileSync("server/model/verifur_fraud_model.json", "utf8"));
+// A model trained on the current feature set, so every feature (including new ones) is checked.
+const model = parseModel(readFileSync("tests/fixtures/parity_model.json", "utf8"));
 const data: EngineData = {
   actions: fx.actions, opens: fx.opens, t0: fx.t0,
   devices: new Map(Object.entries(fx.devices)) as EngineData["devices"],

@@ -101,7 +101,9 @@ def recall_by_attack(F, score, fpr=0.01):
 SIGNALS_HIGH = ["night_frac", "frac_net_datacenter", "frac_dev_emulator", "max_accts_per_device", "max_accts_per_net",
                 "frac_open_fast", "frac_open_same_net", "frac_open_datacenter", "frac_open_desktop",
                 "photo_near_dup_rate", "photo_exif_missing_rate", "frac_rule_failed", "frac_open_by_user_device",
-                "reciprocity", "reciprocity_strangers", "out_opens_per_active_day", "actions_per_active_day",
+                "reciprocity", "reciprocity_strangers", "out_opens_per_active_day",
+                "stranger_partners", "circle_closure", "partner_repeat_days", "closed_circle_partners",
+                "actions_per_active_day",
                 "opens_per_share"]
 # ... and for these a LOW value is suspicious.
 SIGNALS_LOW = ["gap_cv_mean", "opener_diversity", "quiz_mean_log_ms", "quiz_cv", "mean_log_open_delay_s"]
@@ -115,7 +117,7 @@ _CMP = {"above": np.greater, "at_or_above": np.greater_equal,
 BOUNDED_0_1 = {"night_frac", "frac_net_datacenter", "frac_dev_emulator", "frac_open_fast", "frac_open_same_net",
                "frac_open_datacenter", "frac_open_desktop", "photo_near_dup_rate", "photo_exif_missing_rate",
                "frac_rule_failed", "frac_open_by_user_device", "reciprocity", "reciprocity_strangers",
-               "opener_diversity"}
+               "circle_closure", "opener_diversity"}
 
 
 def _one_limit(x: np.ndarray, high: bool, q: float, max_tie_rate: float, bounded: bool = False):

@@ -425,7 +425,7 @@ async function sponsorDashboard() {
       honest_review_rm: round2(amt(honestSets, ["held", "appealed"])),
     } : null,
     model: {
-      thresholds: m.thresholds, trees: m.trees.length,
+      thresholds: m.thresholds, trees: m.trees.length, features: m.features.length,
       validation: final,
       rules_only: v["0. Rules only"] ?? null,
     },

@@ -245,7 +245,7 @@ async function sponsor() {
   <section class="card"><h2>How verification works</h2>
     <ol class="steps">
       <li><b>Basic checks</b> on every action: a share needs 2 different people to open it, a photo must be a real cat or dog, new and not a copy, a quiz must be read, a visit needs the shelter's daily code and your location. Max ${rm(3)} a day per person.</li>
-      <li><b>Fraud model</b> (boosted trees, ${d.model.trees} trees, 30 behaviour features) scores each person's day 48 hours after it ends.</li>
+      <li><b>Fraud model</b> (boosted trees, ${d.model.trees} trees, ${d.model.features ?? 30} behaviour features) scores each person's day 48 hours after it ends.</li>
       <li><b>Extreme-signal check</b> catches new kinds of cheating the model has not seen: two signals far outside honest behaviour put the day on hold, three reject it.</li>
       <li><b>People decide the grey cases.</b> Held days go to a reviewer, and anyone can appeal.</li>
     </ol>
