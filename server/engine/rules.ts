@@ -56,7 +56,7 @@ export function dayOf(ts: number, t0: number): number {
 }
 
 /** Apply the verification rules, one quiz and one pet moment per day, and the RM3 daily cap. */
-export function applyRules(data: EngineData): RuledAction[] {
+export function applyRules(data: EngineData, petMinProb: number = PET_MIN_PROB): RuledAction[] {
   const acts = byTime(data.actions);
   const ownDevices = new Map<string, Set<string>>();
   for (const a of acts) {
@@ -84,7 +84,7 @@ export function applyRules(data: EngineData): RuledAction[] {
     switch (a.action_type) {
       case "share_pet": ok = nOpeners >= SHARE_MIN_OPENERS; break;
       case "pet_moment":
-        ok = isNum(a.pet_prob) && a.pet_prob >= PET_MIN_PROB && dup.near !== 1 &&
+        ok = isNum(a.pet_prob) && a.pet_prob >= petMinProb && dup.near !== 1 &&
           (!isNum(a.photo_age_h) || a.photo_age_h <= PHOTO_MAX_AGE_H);
         break;
       case "myth_quiz": ok = isNum(a.quiz_mean_ms) && a.quiz_mean_ms >= QUIZ_MIN_MEAN_MS; break;

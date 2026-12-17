@@ -11,7 +11,8 @@ import {
   dayDate, dayIndex, getChallenge, getModel, invalidateCache, loadChallenge, mytMs, payout, settle, type Challenge,
 } from "./settle.js";
 import { ACTION_PRICE_RM, DAILY_CAP_RM, MYT_OFFSET_MS, type ActionType, type RuledAction } from "./engine/types.js";
-import { NEAR_DUP_BITS, PET_MIN_PROB, PHOTO_MAX_AGE_H, QUIZ_MIN_MEAN_MS, SHARE_MIN_OPENERS } from "./engine/rules.js";
+import { PETCHECK_THRESHOLD } from "./engine/petcheck.js";
+import { NEAR_DUP_BITS, PHOTO_MAX_AGE_H, QUIZ_MIN_MEAN_MS, SHARE_MIN_OPENERS } from "./engine/rules.js";
 import { SIGNAL_TEXT } from "./engine/scorer.js";
 import { portraitSvg } from "../shared/portrait.js";
 
@@ -73,7 +74,7 @@ function actionCheck(a: RuledAction | undefined, type: string): { ok: boolean; n
         : { ok: false, note: `Opened by ${a.n_openers} of ${SHARE_MIN_OPENERS} people needed (within 48 hours)` };
     case "pet_moment":
       if (a.pet_prob === null || a.pet_prob === undefined) return { ok: false, note: "The cat-and-dog check could not run" };
-      if (a.pet_prob < PET_MIN_PROB) return { ok: false, note: "This photo doesn't look like a cat or dog" };
+      if (a.pet_prob < PETCHECK_THRESHOLD) return { ok: false, note: "This photo doesn't look like a cat or dog" };
       if (a.dup_near) return { ok: false, note: "This photo matches an earlier photo from someone else" };
       if ((a.photo_age_h ?? 0) > PHOTO_MAX_AGE_H) return { ok: false, note: "Photo taken more than 24 hours ago" };
       break;

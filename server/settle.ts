@@ -1,6 +1,7 @@
 // Loads a challenge's activity, runs the rules and the fraud model, and settles account-days.
 // Every account-day is decided 48 hours after it ends (Malaysia time), exactly as validated in the notebook.
 import { batchInsert, one, q } from "./db.js";
+import { PETCHECK_THRESHOLD } from "./engine/petcheck.js";
 import { HttpError } from "./http.js";
 import { newId } from "./identity.js";
 import { applyRules } from "./engine/rules.js";
@@ -64,7 +65,7 @@ export async function loadChallenge(c: Challenge, maxAgeMs = 0): Promise<Loaded>
     nets: new Map(nets.map((n) => [n.id, n.net_type])),
   };
   const value: Loaded = {
-    data, ruled: applyRules(data),
+    data, ruled: applyRules(data, PETCHECK_THRESHOLD),
     actionShelter: new Map(acts.map((a) => [a.id, a.shelter_id ?? a.account_shelter ?? null])),
     accountShelter: new Map(acts.map((a) => [a.account_id, a.account_shelter ?? null])),
   };

@@ -15,7 +15,7 @@ code = lambda s: C.append(nbf.v4.new_code_cell(s.strip("\n")))
 md(r"""
 # VeriFur Kindness: catching fake kindness so sponsor money reaches shelters
 
-**PetFinder.my – AI Fur Good** hackathon entry. In [VeriFur Kindness](https://REPLACE-WITH-DEMO-URL), companies and brands fund a challenge; people complete short kindness actions for rescue pets (share a pet, post a pet moment, a myth-buster quiz, a shelter visit); and **only actions our models verify as genuine are paid**, straight to shelters.
+**PetFinder.my – AI Fur Good** hackathon entry. In [VeriFur Kindness](https://verifur-kindness.vercel.app), companies and brands fund a challenge; people complete short kindness actions for rescue pets (share a pet, post a pet moment, a myth-buster quiz, a shelter visit); and **only actions our models verify as genuine are paid**, straight to shelters.
 
 This notebook builds and validates the fraud layer: the part that decides which actions are real.
 
