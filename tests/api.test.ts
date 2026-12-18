@@ -4,7 +4,7 @@ process.env.DEMO_MODE = "1";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { handleApi } from "../server/api";
+import { handleApi, removeTestSignups } from "../server/api";
 import { seed } from "../scripts/seed";
 import { q } from "../server/db";
 
@@ -140,6 +140,20 @@ test("full kindness flow", async () => {
   assert.equal(sp.status, 200);
   assert.equal(sp.json.money.paid_rm >= 3, true);
   assert.equal((await aisyah.call("/api/shelter?id=kampung-meow")).json.feed.length >= 1, true);
+});
+
+test("nightly housekeeping removes example.com test sign-ups that never acted", async () => {
+  await new Client("60.50.9.1").signIn("tester@example.com", "Test sign-up");
+  const keeper = new Client("60.50.9.2");
+  await keeper.signIn("keeper@example.com", "Test with an action");
+  assert.equal((await keeper.call("/api/share", { pet_id: "comot" })).status, 200);
+  await new Client("60.50.9.3").signIn("real.person@example.my", "Real person");
+  const removed = await removeTestSignups();
+  assert.equal(removed, 1);
+  const left = (await q<any>(`select email from accounts where email like '%example%'`)).map((r) => r.email);
+  assert.ok(!left.includes("tester@example.com"));
+  assert.ok(left.includes("keeper@example.com") && left.includes("real.person@example.my"));
+  assert.equal(Number((await q(`select count(*) n from login_codes where email = 'tester@example.com'`))[0].n), 0);
 });
 
 test("reviewer can reset and reload the demo data with simulated history", async () => {

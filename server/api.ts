@@ -361,7 +361,10 @@ const routes: Record<string, Handler> = {
   "GET cron/settle": async (req, res) => {
     const want = process.env.CRON_SECRET;
     if (!want || req.headers.authorization !== `Bearer ${want}`) throw new HttpError(401, "Unauthorised");
-    sendJson(res, 200, await settle(await getChallenge()));
+    const result = await settle(await getChallenge());
+    const removed = await removeTestSignups();
+    if (removed) console.log(`Removed ${removed} test sign-up(s) with no actions`);
+    sendJson(res, 200, { ...result, removed_test_signups: removed });
   },
 };
 
@@ -497,4 +500,13 @@ export async function handleApi(req: Req, res: Res): Promise<void> {
     if (!(err instanceof HttpError)) console.error(e);
     sendJson(res, err instanceof HttpError ? err.status : 500, { error: err instanceof HttpError ? err.message : "Something went wrong." });
   }
+}
+
+/** Nightly housekeeping: sign-ups on the reserved example.com test domain that never did a kindness action
+ *  (no actions, so no settlements or ledger rows) are removed, so test accounts don't linger in the demo. */
+export async function removeTestSignups(): Promise<number> {
+  const rows = await q<any>(`delete from accounts a where a.is_seed = false and lower(a.email) like '%@example.com'
+                               and not exists (select 1 from actions x where x.account_id = a.id) returning a.email`);
+  if (rows.length) await q(`delete from login_codes where email = any($1)`, [rows.map((r) => r.email)]);
+  return rows.length;
 }
