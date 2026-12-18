@@ -46,7 +46,7 @@ To install a new model from Kaggle: `node scripts/import-model.mjs path/to/verif
 | Sign-in email | Simulated in demo mode (code shown on screen); real email via Resend when configured |
 | Shelter visits | Real QR + location check; demo mode can simulate a visit (labelled in the data) |
 | Hosting/VPN network detection | Short list of cloud IP ranges; production would use an IP-to-ASN database |
-| Cat-or-dog check | Installed (v2): MobileNetV3-Small with a pet / not-pet head trained on Kaggle, runs in the browser. On held-out data 98.9% of pet photos pass and 1.9% of non-pet images of kinds never seen in training pass (v1, with no training, let 55% of the same images through). A blank/noise guard runs first |
+| Cat-or-dog check | Installed (v3): MobileNetV3-Small, runs in the browser. A photo passes only if both a pet / not-pet head trained on Kaggle and ImageNet's own cat-and-dog score agree. On held-out data 98.9% of pet photos pass and 1.5% of non-pet images of kinds never seen in training pass (the trained head alone: 1.6%; ImageNet's score alone: 54%). A blank/noise guard runs first |
 | Trust boundary | The pet check and photo hash run on the phone, so a modified app could fake them; the fraud model still sees the account's behaviour. A production version would re-check photos on the server |
 | Scale | Settlement loads one challenge's activity into memory: fine for tens of thousands of actions |
 
