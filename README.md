@@ -4,8 +4,8 @@
 
 Entry for the [PetFinder.my – AI Fur Good](https://www.kaggle.com/competitions/petfinder-ai-fur-good) Kaggle hackathon, targeting the Community Engagement Award.
 
-- Kaggle Notebook: _add link_
-- Live demo: https://verifur-kindness.vercel.app (reviewer key for the demo: `demo-admin`)
+- Kaggle notebooks: [fraud model](https://www.kaggle.com/code/chowkuanlaw/verifur-kindness) · [cat-or-dog photo check](https://www.kaggle.com/code/chowkuanlaw/verifur-petcheck)
+- Live demo: https://verifur-kindness.vercel.app (public reviewer key for judges: `demo-admin`. It opens the review queue and can settle or approve the simulated money, but it cannot wipe the demo; that needs a private owner key)
 - Demo video: _add link_
 
 ## The app
@@ -32,7 +32,7 @@ npm test          # parity test + end-to-end API test
 
 1. Import the repo in Vercel (framework: Vite).
 2. Add a Neon Postgres database from the Vercel Marketplace (sets `DATABASE_URL`).
-3. Set `SESSION_SECRET`, `ADMIN_KEY` and `CRON_SECRET` (see `.env.example`).
+3. Set `SESSION_SECRET`, `ADMIN_KEY` and `CRON_SECRET` (see `.env.example`). Optionally set `OWNER_KEY` to allow wiping and reloading the demo; without it, wiping is off.
 4. Seed once from your machine: `DATABASE_URL=... npm run seed`.
 5. The nightly cron (`vercel.json`) settles due days at 00:10 Malaysia time.
 
@@ -59,6 +59,7 @@ To install a new model from Kaggle: `node scripts/import-model.mjs path/to/verif
 | `verifur/model.py` | Model ladder, grouped cross-validation, extreme-signal layer, money metrics, JSON export and pure-Python scorer |
 | `notebook/build_notebook.py` | Builds the self-contained Kaggle notebook from the package |
 | `notebook/verifur_fraud_model.ipynb` | The Kaggle notebook |
+| `notebook/build_petcheck_notebook.py`, `notebook/verifur_petcheck.ipynb` | The cat-or-dog photo check notebook (MobileNetV3-Small, exported to ONNX) |
 | `docs/ATTACKS.md` | The attack recipes and their settings |
 | `server/engine/` | TypeScript port of the rules, features and model scorer used live |
 | `server/api.ts`, `server/settle.ts` | API routes, share-link tracking, settlement, ledger, appeals, dashboards |

@@ -156,9 +156,11 @@ test("nightly housekeeping removes example.com test sign-ups that never acted", 
   assert.equal(Number((await q(`select count(*) n from login_codes where email = 'tester@example.com'`))[0].n), 0);
 });
 
-test("reviewer can reset and reload the demo data with simulated history", async () => {
+test("the public reviewer key cannot wipe the demo; the owner key can reset and reload it", async () => {
   const c = new Client("9.9.9.9");
-  const r = await c.call("/api/admin/seed", { reset: true }, ADMIN);
+  assert.equal((await c.call("/api/admin/seed", { reset: true }, ADMIN)).status, 403);
+  process.env.OWNER_KEY = "owner-test-key";
+  const r = await c.call("/api/admin/seed", { reset: true }, { ...ADMIN, "x-owner-key": "owner-test-key" });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.ok(r.json.log.some((l: string) => l.startsWith("Settled")), r.json.log.join("\n"));
   const sp = await c.call("/api/sponsor");

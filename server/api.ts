@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { migrate, one, q } from "./db.js";
 import { HttpError, cookies, escapeHtml, readJson, sendHtml, sendJson, type Req, type Res } from "./http.js";
 import {
-  adminKey, clearSessionCookie, hmac, isDemoMode, newId, resolveDevice, resolveNet, secret, sessionAccount,
+  adminKey, ownerKey, clearSessionCookie, hmac, isDemoMode, newId, resolveDevice, resolveNet, secret, sessionAccount,
   sessionCookie, sha, type DeviceHints,
 } from "./identity.js";
 import { QUIZ, QUIZ_LENGTH } from "./demo.js";
@@ -345,6 +345,8 @@ const routes: Record<string, Handler> = {
     const b = await readJson(req);
     const has = await one<any>(`select count(*) n from challenges`);
     if (Number(has?.n ?? 0) > 0 && !b.reset) throw new HttpError(409, "Demo data is already loaded. Send reset: true to wipe and reload.");
+    if (Number(has?.n ?? 0) > 0 && (!ownerKey() || req.headers["x-owner-key"] !== ownerKey()))
+      throw new HttpError(403, "Wiping the demo needs the owner key, which judges don't have.");
     const { seed } = await import("../scripts/seed.js");
     const log = await seed(b.reset ? ["--reset"] : []);
     invalidateCache();

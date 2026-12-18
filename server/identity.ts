@@ -12,6 +12,9 @@ export function secret(): string {
 }
 export const isDemoMode = () => process.env.DEMO_MODE !== "0";
 export const adminKey = () => process.env.ADMIN_KEY ?? (process.env.VERCEL_ENV === "production" ? "" : "demo-admin");
+/** Private key for wiping and reloading the demo. Unset means wiping is switched off. The reviewer key is public
+ *  for judges, so it can review and settle the simulated money but never erase the demo. */
+export const ownerKey = () => process.env.OWNER_KEY ?? "";
 
 export const newId = (prefix: string) => `${prefix}_${randomBytes(9).toString("base64url")}`;
 export const sha = (s: string) => createHash("sha256").update(s).digest("hex");
