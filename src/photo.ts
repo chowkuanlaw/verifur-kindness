@@ -59,7 +59,7 @@ let session: any = null;
 export async function petCheckAvailable(): Promise<boolean> {
   if (petCard === undefined) {
     try {
-      const r = await fetch("/models/petcheck.json");
+      const r = await fetch("/models/petcheck.json", { cache: "no-cache" });   // /models/ is cached as immutable, so always revalidate the card
       petCard = r.ok ? ((await r.json()) as PetCheckCard) : null;
     } catch { petCard = null; }
   }
@@ -85,7 +85,7 @@ export async function petProbability(img: ImageBitmap): Promise<number | null> {
   if (!(await petCheckAvailable()) || !petCard) return null;
   const ort = await import("onnxruntime-web");
   if (import.meta.env.PROD) ort.env.wasm.wasmPaths = "/ort/";
-  if (!session) session = await ort.InferenceSession.create(`/models/${petCard.file}`, { executionProviders: ["wasm"] });
+  if (!session) session = await ort.InferenceSession.create(`/models/${petCard.file}?v=${petCard.threshold}`, { executionProviders: ["wasm"] });   // new model, new URL
   const size = petCard.input_size;
   const [, ctx] = canvas(size, size);
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
