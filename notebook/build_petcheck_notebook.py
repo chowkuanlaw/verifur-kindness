@@ -30,6 +30,8 @@ This notebook builds that check and exports the two files the app loads:
 - **pets:** the competition's PetFinder.my photos (plus some shrunk and blurred copies, so a low-quality phone photo of a real pet still passes);
 - **non-pets:** Imagenette (9 everyday object classes), CIFAR-100 (100 classes including cattle, camels, bears, lions, wolves, people, food, furniture and vehicles; it has no cats or dogs), and junk uploads (flat colours, gradients, noise).
 
+**Version 3: both checks must agree.** The trained head alone still passed a few odd photos (a close-up coffee cup, some black-and-white pictures) that ImageNet's own cat-and-dog score clearly rejects, and the reverse is also true. So a photo now passes only if both checks agree. The app gets one score, where 0.5 or more means both agree.
+
 **Honest testing.** Whole kinds of non-pet image are held out of training (for example every large carnivore, every herbivore, all people, all vehicles), so the error we report is on *kinds of image the model never saw*. Pets are split by pet, so photos of the same pet never sit on both sides. The threshold is set so 99% of held-out pet photos pass.
 
 Settings: CPU is enough (GPU is faster); **Internet on** (pretrained weights, Imagenette and CIFAR-100). Runtime about 10–15 minutes on CPU. Add the competition's pet photo data to the notebook if it is not attached already.
@@ -228,20 +230,38 @@ scaler = StandardScaler().fit(X)
 clf = LogisticRegression(C=0.1, class_weight="balanced", max_iter=5000).fit(scaler.transform(X), y)
 prob = lambda F: clf.predict_proba(scaler.transform(F))[:, 1]
 
-p_pet, p_other = prob(F_pet_test), prob(F_oth_test)
+h_pet, h_other = prob(F_pet_test), prob(F_oth_test)          # trained head (version 2)
 other_kind = np.array([k for _, k in other_test])
-THRESHOLD = float(np.clip(np.quantile(p_pet, 1 - PET_PASS_TARGET), 0.01, 0.99))
+
+# Version 3: a photo passes only if BOTH checks agree: the trained head AND ImageNet's own cat-and-dog score
+# (version 1). Each check alone lets through some photos the other rejects (version 2 alone passed a close-up
+# coffee cup, version 1 alone passed gravel and grass). The ImageNet check keeps a loose bar (99.5% of pets pass);
+# the head's bar is then set so 99% of held-out pets pass both.
+T_ZS = float(np.clip(np.quantile(z_pet_test, 0.005), 0.001, 0.5))
+ok_zs = z_pet_test >= T_ZS
+need = min(0.999, PET_PASS_TARGET / max(ok_zs.mean(), 1e-9))
+T_HEAD = float(np.clip(np.quantile(h_pet[ok_zs], 1 - need), 0.01, 0.99))
+
+def combine(h, z):
+    # One score for the app: >= 0.5 exactly when h >= T_HEAD and z >= T_ZS
+    s = np.minimum(h / T_HEAD, z / T_ZS)
+    return s / (1 + s)
+THRESHOLD = 0.5
+p_pet, p_other = combine(h_pet, z_pet_test), combine(h_other, z_oth_test)
 pet_pass = float((p_pet >= THRESHOLD).mean())
 other_pass = float((p_other >= THRESHOLD).mean())
 by_kind = {k: float((p_other[other_kind == k] >= THRESHOLD).mean()) for k in sorted(set(other_kind))}
 
-# Version 1 (no training) on the same held-out photos, with its own 99% threshold, for comparison
-t1 = float(np.clip(np.quantile(z_pet_test, 1 - PET_PASS_TARGET), 0.02, 0.5))
+# The two checks alone, each with its own bar set so 99% of held-out pets pass, for comparison
+t1 = float(np.clip(np.quantile(z_pet_test, 1 - PET_PASS_TARGET), 0.001, 0.5))
 v1_other_pass = float((z_oth_test >= t1).mean())
+t2 = float(np.clip(np.quantile(h_pet, 1 - PET_PASS_TARGET), 0.01, 0.99))
+v2_other_pass = float((h_other >= t2).mean())
 
-print(f"Threshold {THRESHOLD:.3f}")
-print(f"Held-out pet photos that pass: {pet_pass:.1%}")
-print(f"Non-pet images of unseen kinds that wrongly pass: {other_pass:.2%}   (version 1 on the same images: {v1_other_pass:.2%})")
+print(f"Bars: trained head {T_HEAD:.3f}, ImageNet cat-and-dog score {T_ZS:.4f}")
+print(f"Held-out pet photos that pass both: {pet_pass:.1%}")
+print(f"Non-pet images of unseen kinds that wrongly pass: {other_pass:.2%}")
+print(f"   (ImageNet score alone: {v1_other_pass:.2%} | trained head alone: {v2_other_pass:.2%})")
 for k, v in sorted(by_kind.items(), key=lambda kv: -kv[1]):
     print(f"  {k:42s} {v:.1%} wrongly pass")
 
@@ -249,12 +269,12 @@ fig, ax = plt.subplots(figsize=(9, 3.5))
 bins = np.linspace(0, 1, 41)
 ax.hist(p_pet, bins=bins, alpha=0.7, label="held-out pet photos", color="#2a78d6")
 ax.hist(p_other, bins=bins, alpha=0.7, label="non-pet images, unseen kinds", color="#e8923a")
-ax.axvline(THRESHOLD, color="#333", ls="--", label=f"threshold {THRESHOLD:.2f}")
-ax.set_yscale("log"); ax.set_xlabel("probability of a cat or dog"); ax.set_ylabel("images (log)")
+ax.axvline(THRESHOLD, color="#333", ls="--", label="pass mark (both checks)")
+ax.set_yscale("log"); ax.set_xlabel("combined pet score"); ax.set_ylabel("images (log)")
 ax.set_title("Pet photos score high, other images score low"); ax.legend(); plt.tight_layout(); plt.show()
 
 class PetCheck(nn.Module):
-    # What the phone runs: features -> trained head (scaler folded in) -> probability of a cat or dog
+    # What the phone runs: features -> trained head (scaler folded in) and ImageNet cat-and-dog score -> one score
     def __init__(self, features, clf, scaler):
         super().__init__()
         self.features = features
@@ -263,14 +283,19 @@ class PetCheck(nn.Module):
         self.head = nn.Linear(len(w), 1)
         with torch.no_grad():
             self.head.weight.copy_(torch.tensor(w, dtype=torch.float32)[None]); self.head.bias.fill_(b)
-    def forward(self, image):   # [N, 3, SIZE, SIZE], RGB 0..1 -> [N]
-        return torch.sigmoid(self.head(self.features(image)))[:, 0]
+    def forward(self, image):   # [N, 3, SIZE, SIZE], RGB 0..1 -> [N], >= 0.5 means a cat or dog
+        f = self.features(image)
+        h = torch.sigmoid(self.head(f))[:, 0]
+        p = self.features.net.classifier(f).softmax(-1)
+        z = p[:, 151:269].sum(-1) + p[:, 281:286].sum(-1)
+        s = torch.minimum(h / T_HEAD, z / T_ZS)
+        return s / (1 + s)
 
 model = PetCheck(features.cpu(), clf, scaler).eval()
 pet_paths, other = pet_test, other_test          # the export checks below use held-out photos
 with torch.no_grad():
     chk = model(torch.from_numpy(np.stack([letterbox(p) for p in pet_test[:16]]))).numpy()
-assert np.abs(chk - p_pet[:16]).max() < 1e-3, "exported head does not match scikit-learn"
+assert np.abs(chk - p_pet[:16]).max() < 1e-3, "exported model does not match the scores above"
 """)
 
 md(r"""
@@ -317,11 +342,13 @@ md(r"""
 code(r"""
 card = {
     "file": "petcheck.onnx", "input_size": SIZE, "threshold": round(THRESHOLD, 4),
-    "backbone": BACKBONE, "method": "trained pet / not-pet head on MobileNetV3-Small features (v2)", "precision": "int8" if use_int8 else "fp32", "size_mb": round(ship.stat().st_size / 1e6, 2),
-    "input": "image: float32 [N, 3, size, size], RGB 0..1, photo letterboxed on black", "output": "pet: probability of a cat or dog",
+    "backbone": BACKBONE, "method": "v3: passes only if both a trained pet / not-pet head and ImageNet's cat-and-dog score agree",
+    "head_threshold": round(T_HEAD, 4), "imagenet_threshold": round(T_ZS, 5), "precision": "int8" if use_int8 else "fp32", "size_mb": round(ship.stat().st_size / 1e6, 2),
+    "input": "image: float32 [N, 3, size, size], RGB 0..1, photo letterboxed on black", "output": "pet: combined score, 0.5 or more means both checks say cat or dog",
     "validation": {"pet_photos": len(p_pet), "pet_photos_pass": round(pet_pass, 4),
                    "non_pet_images": len(p_other), "non_pet_kinds_unseen_in_training": True,
-                   "non_pet_wrongly_pass": round(other_pass, 4), "version_1_non_pet_wrongly_pass": round(v1_other_pass, 4),
+                   "non_pet_wrongly_pass": round(other_pass, 4), "imagenet_score_alone_non_pet_wrongly_pass": round(v1_other_pass, 4),
+                   "trained_head_alone_non_pet_wrongly_pass": round(v2_other_pass, 4),
                    "non_pet_wrongly_pass_by_kind": {k: round(v, 4) for k, v in by_kind.items()},
                    "onnx_same_decision": round(agree_int8 if use_int8 else agree_fp32, 4)},
     "smoke_test": SMOKE_TEST,
