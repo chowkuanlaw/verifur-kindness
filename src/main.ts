@@ -1,7 +1,7 @@
 import "./style.css";
 import QRCode from "qrcode";
 import { api, ApiError, esc, fmtDate, rm } from "./api";
-import { dHash, exifTime, loadImage, petCheckAvailable, petProbability, thumbnail } from "./photo";
+import { dHash, exifTime, loadImage, petCheckAvailable, petProbability, petThreshold, plainPhoto, thumbnail } from "./photo";
 import { dailyChart, wireTips } from "./chart";
 import { portraitSvg } from "../shared/portrait";
 
@@ -368,11 +368,16 @@ function wire(path: string) {
       const img = await loadImage(file);
       const thumb = thumbnail(img);
       app.querySelector("#preview")!.innerHTML = `<img class="preview" src="${thumb}" alt="Your photo">`;
-      const [time, prob] = await Promise.all([exifTime(file), petProbability(img)]);
+      // A blank, smooth or noise image is not a photo, so it counts as "not a cat or dog" (pet_prob 0).
+      const plain = plainPhoto(img);
+      const [time, prob, pass] = await Promise.all([exifTime(file), plain ? Promise.resolve(0) : petProbability(img), petThreshold()]);
       pending = { photo_hash: dHash(img), exif_time: time, pet_prob: prob, thumb };
       const age = time ? (Date.now() - Date.parse(time.replace(/^(\d{4}):(\d{2}):(\d{2})/, "$1-$2-$3").replace(" ", "T") + "+08:00")) / 3_600_000 : null;
       checks.innerHTML = [
-        prob === null ? line(false, "Cat-and-dog check not available on this demo") : line(prob >= 0.5, prob >= 0.5 ? "Looks like a cat or dog" : "This doesn't look like a cat or dog"),
+        plain === "blank" ? line(false, "This photo looks blank. Please share a photo of your cat or dog")
+          : plain === "noise" ? line(false, "This looks like random noise, not a photo of a cat or dog")
+          : prob === null || pass === null ? line(false, "Cat-and-dog check not available on this demo")
+          : line(prob >= pass, prob >= pass ? "Looks like a cat or dog" : "This doesn't look like a cat or dog"),
         time === null ? line(null, "No camera time found; that's fine, but photos straight from your camera work best")
           : line(age! <= 24, age! <= 24 ? "Taken in the last 24 hours" : "Taken more than 24 hours ago; please share a fresh photo"),
         line(null, "We'll also check it isn't a copy of someone else's photo"),

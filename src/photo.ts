@@ -1,6 +1,7 @@
 // Photo checks that run on the phone: cat-or-dog check, a perceptual hash for duplicate detection,
 // the time the photo was taken (EXIF), and a small preview. The full photo never leaves the device.
 import exifr from "exifr";
+import { plainKind, type PlainKind } from "./plain";
 
 export async function loadImage(file: File): Promise<ImageBitmap> {
   return createImageBitmap(file, { imageOrientation: "from-image" });
@@ -63,6 +64,20 @@ export async function petCheckAvailable(): Promise<boolean> {
     } catch { petCard = null; }
   }
   return petCard !== null;
+}
+
+/** The model's calibrated pass mark (from petcheck.json); null when the model is not installed. */
+export async function petThreshold(): Promise<number | null> {
+  return (await petCheckAvailable()) && petCard ? petCard.threshold : null;
+}
+
+/** "blank" for a flat colour or smooth fill, "noise" for random pixels, null for a real photo. */
+export function plainPhoto(img: ImageBitmap): PlainKind | null {
+  const n = 64;
+  const [, ctx] = canvas(n, n);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, n, n);
+  return plainKind(ctx.getImageData(0, 0, n, n).data, n);
 }
 
 /** Probability (0..1) that the photo shows a cat or dog; null when the model is not installed. */

@@ -46,7 +46,7 @@ To install a new model from Kaggle: `node scripts/import-model.mjs path/to/verif
 | Sign-in email | Simulated in demo mode (code shown on screen); real email via Resend when configured |
 | Shelter visits | Real QR + location check; demo mode can simulate a visit (labelled in the data) |
 | Hosting/VPN network detection | Short list of cloud IP ranges; production would use an IP-to-ASN database |
-| Cat-or-dog check | Runs in the browser when `public/models/petcheck.onnx` is installed (exported on Kaggle) |
+| Cat-or-dog check | Installed: MobileNetV3-Small trained on Kaggle, runs in the browser (99% of pet photos pass; 19% of non-pet images also pass on the model alone). A blank/noise guard runs first, because the model alone passes flat colours and noise |
 | Trust boundary | The pet check and photo hash run on the phone, so a modified app could fake them; the fraud model still sees the account's behaviour. A production version would re-check photos on the server |
 | Scale | Settlement loads one challenge's activity into memory: fine for tens of thousands of actions |
 
