@@ -25,17 +25,20 @@ This notebook builds and validates the fraud layer: the part that decides which 
 | 4 | **Rules-only baseline**: how much sponsor money cheaters take with simple checks |
 | 5–6 | Account-day features, then a model ladder with **cross-validation grouped by cheating group** |
 | 7 | An **extreme-signal layer** learned from honest behaviour only |
-| 8 | The **unseen-attack test**: each cheating strategy removed from training, then tested |
-| 9 | Error analysis: which honest people get false alarms |
-| 10 | Export of the model the live server uses, with a parity check |
-| 11 | **Operating cost per 1,000 active users** against the money they route to shelters |
+| 8 | **Baselines on a locked holdout**: rules, a one-feature velocity rule and logistic regression against the final system, on the same unseen people, with thresholds set on training data only and 95% intervals; a later-week test; a leakage audit |
+| 9 | The **unseen-attack test**: each cheating strategy removed from training, then tested |
+| 10 | **Error analysis**: who gets false alarms, real examples of false alarms and missed cheats, and what each kind of mistake costs in RM |
+| 11 | Export of the model the live server uses, with a parity check |
+| 12 | **Operating cost per 1,000 active users** |
+| 13 | **Money raised per 1,000 sign-ups against running cost**, with every assumption stated |
+| 14 | Summary and limits |
 
-All data here is synthetic and labelled as such. Settings: CPU is enough; Internet **on** to load the personas from Hugging Face. Runtime about 10 minutes.
+All data here is synthetic and labelled as such. Settings: CPU is enough; Internet **on** to load the personas from Hugging Face. Runtime about 15 minutes.
 """)
 
 md("## 0. The `verifur` package\nThe same code runs in the GitHub repo and here. These cells write it to disk so the notebook runs end to end.")
 code("import os\nos.makedirs('verifur', exist_ok=True)\nopen('verifur/__init__.py', 'w').close()")
-for name in ["simulator.py", "features.py", "model.py"]:
+for name in ["simulator.py", "features.py", "model.py", "evaluate.py"]:
     code(f"%%writefile verifur/{name}\n" + (ROOT / "verifur" / name).read_text())
 
 code(r"""
@@ -47,6 +50,7 @@ pd.set_option("display.width", 200); pd.set_option("display.max_columns", 30)
 from verifur.simulator import *
 from verifur.features import *
 from verifur.model import *
+from verifur.evaluate import *
 SMOKE_TEST = os.environ.get("VERIFUR_SMOKE_TEST", "0") == "1"
 N_HONEST = 1200 if SMOKE_TEST else 3000
 """)
@@ -169,7 +173,78 @@ pd.DataFrame(results).T.round(3)
 """)
 
 md(r"""
-## 8. The unseen-attack test
+## 8. Baselines on a locked holdout
+
+Sections 6 and 7 use cross-validation, and there the hold and reject lines are drawn on the same out-of-fold scores they are then judged on. That flatters every model a little. This section is the stricter test the headline numbers should be read against:
+
+- **A locked test set.** A quarter of people and cheating groups are set aside before anything is trained. Nobody in it, and no member of any ring, farm or sock-puppet group in it, appears in training.
+- **Lines drawn on training data only.** Each system's hold and reject lines (the riskiest 3% and 0.5% of honest *training* days) and the extreme-signal limits come from the training rows, using out-of-fold scores inside the training set. The test set is scored once.
+- **The same split for every system**, from rules only to the final system, so the comparison is like for like.
+- **95% intervals** from bootstrap resamples of whole people and cheating groups, because the days of one person or one ring are not independent.
+
+The baselines are **rules only**; a **velocity rule**, which flags days with many actions per active day (the strongest single feature, turned into the rule a team would write by hand after a first look at the data); and **logistic regression** on the 26 base features and on all 34 features.
+""")
+code(r"""
+test_mask = split_holdout(F)
+print(f"Locked test set: {test_mask.sum():,} account-days from {F.loc[test_mask, 'account_id'].nunique():,} accounts "
+      f"({F.loc[test_mask, 'is_fraud'].mean():.1%} cheating). Training: {(~test_mask).sum():,} account-days.")
+display(leakage_audit(F, fold, test_mask))
+single_feature_auc(F)
+""")
+code(r"""
+sfa = single_feature_auc(F, top=1)
+display(Markdown(f"**Leakage audit.** No single feature separates cheats from honest days on its own: the strongest, "
+                 f"`{sfa.index[0]}`, reaches ROC-AUC {sfa.iloc[0, 0]:.2f} alone. A feature near 1.0 would point to a leak or a giveaway "
+                 "in the simulation. The velocity rule below uses actions per active day, the feature the trained model leans on most."))
+""")
+HOLDOUT_COLS = '["RM to cheats per RM1,000 paid", "Cheat money stopped (%)", "Cheating days caught (%)", "Honest money delayed for review (%)", "Honest money rejected (%)", "Honest people with a rejected day (%)", "PR-AUC"]'
+code(r"""
+HOLDOUT_COLS = """ + HOLDOUT_COLS + r"""
+N_BOOT = 100 if SMOKE_TEST else 300
+t0 = time.time()
+holdout_table, holdout_dec, F_test = run_holdout(F, test_mask, n_boot=N_BOOT)
+print(f"{len(SYSTEMS)} systems trained on the training people and scored once on the locked people in {time.time() - t0:.0f}s.")
+print("Each cell: point estimate (95% interval).")
+holdout_table[HOLDOUT_COLS]
+""")
+md(r"""
+### A later-week test
+
+Cheating changes over time, so a model that only works on the weeks it learned from is not much use. Here each system is trained on the training people's **first three weeks** and tested on the locked people's **fourth week**: different people *and* a later period. A day's features still use that account's own history up to the day, exactly as the live server does.
+""")
+code(r"""
+week4 = (F.day >= 21).to_numpy()
+LATER = ["Rules only", "Velocity rule (actions per active day)", "Logistic regression, all 34 features",
+         "Final: boosted trees + graph + extreme signals"]
+later_table, later_dec, _ = run_holdout(F, test_mask & week4, train_mask=~test_mask & ~week4,
+                                        systems={k: SYSTEMS[k] for k in LATER}, n_boot=N_BOOT)
+print(f"Trained on {(~test_mask & ~week4).sum():,} account-days (weeks 1-3); tested on {(test_mask & week4).sum():,} "
+      f"(week 4, locked people).")
+later_table[HOLDOUT_COLS]
+""")
+code(r"""
+pt = {k: v[3] for k, v in holdout_dec.items()}
+ci = {k: v[4] for k, v in holdout_dec.items()}
+FIN, LR, VEL = "Final: boosted trees + graph + extreme signals", "Logistic regression, all 34 features", "Velocity rule (actions per active day)"
+key = "RM to cheats per RM1,000 paid"
+overlap = ci[FIN].loc[key, "high"] >= ci[LR].loc[key, "low"]
+lp = later_dec[FIN][3]
+display(Markdown(f'''
+**Reading the holdout.** On people it never saw, with lines drawn on training data only, the final system lets
+**RM{pt[FIN][key]:.2f} of every RM1,000** reach cheats (95% interval RM{ci[FIN].loc[key, "low"]:.2f}–{ci[FIN].loc[key, "high"]:.2f}).
+Rules only let RM{pt["Rules only"][key]:.0f} through, the velocity rule RM{pt[VEL][key]:.1f} and logistic regression on all
+34 features RM{pt[LR][key]:.2f}. {"The intervals of the final system and logistic regression overlap, so on this test set the data cannot clearly separate them on leaked money; the final system's case rests on the unseen-attack test in section 9." if overlap else "The final system's interval sits clearly below logistic regression's, so the gain is not noise."}
+The price is paid by honest people: the final system delays {pt[FIN]["Honest money delayed for review (%)"]:.1f}% and rejects
+{pt[FIN]["Honest money rejected (%)"]:.2f}% of honest money on the locked set (logistic regression: {pt[LR]["Honest money delayed for review (%)"]:.1f}% and
+{pt[LR]["Honest money rejected (%)"]:.2f}%; the velocity rule rejects {pt[VEL]["Honest money rejected (%)"]:.1f}%, because actions per active day takes only a few
+values, so its hold and reject lines land on the same value and every flagged day is rejected outright).
+In the later-week test the final system lets RM{lp[key]:.2f} per RM1,000 through and rejects {lp["Honest money rejected (%)"]:.2f}% of honest money,
+so the result holds a week ahead. These holdout figures, not the cross-validated ones in sections 6 and 7, are the ones to quote.
+'''))
+""")
+
+md(r"""
+## 9. The unseen-attack test
 
 The honest headline. For each cheating strategy, remove it **entirely** from training, then measure how much of it is still caught (at the 1% honest false-alarm level for the model, plus the extreme-signal layer).
 """)
@@ -198,7 +273,7 @@ ax.set_xlabel("share of cheating account-days caught"); ax.set_xlim(0, 1.02); ax
 plt.tight_layout(); plt.show()
 """)
 
-md("## 9. Error analysis: who gets false alarms?")
+md("## 10. Error analysis: who gets false alarms?")
 code(r"""
 F["trait"] = F.account_id.map(acc.set_index("account_id").traits).fillna("").replace("", "none")
 F["flag"] = hold | reject
@@ -227,7 +302,73 @@ md(r"""
 """)
 
 md(r"""
-## 10. Export for the live server
+### Examples: false alarms and missed cheats
+
+Rates hide what a mistake looks like. Below are the honest account-days the final system treated worst (rejections first, then the highest-scoring holds) and the cheating account-days that were paid the most. The reasons are the signals furthest beyond typical honest behaviour, in plain words, which is also what the app shows the person and the reviewer. Every row was scored by a cross-validated model that never trained on that person (sections 6 and 7).
+""")
+code(r"""
+fp_ex, fn_ex = error_examples(F, scores[best], extreme, hold, reject)
+display(Markdown("**False alarms: honest account-days held or rejected**")); display(fp_ex)
+display(Markdown("**Missed cheats: cheating account-days that were paid**")); display(fn_ex)
+miss = misses_by_attack(F, hold, reject)
+miss
+""")
+code(r"""
+top_trait = fp_ex.trait.iloc[0] if len(fp_ex) else "none"
+worst = miss.index[0] if len(miss) else "none"
+display(Markdown(f'''
+**What the examples show.** The worst false alarms are look-alike days (the top one is a "{top_trait}" day): the reasons read like
+a cheat's, which is why the app holds before it rejects and shows the reasons so the person can appeal. The misses are mostly days
+where the cheater stayed at honest levels on the signals the model leans on most, so "why it looked honest" shows values close
+to the honest median. **{worst}** accounts for {miss.loc[worst, "share of all leaked RM (%)"]:.0f}% of the cheat money that still gets through
+(RM{miss.rm_leaked.sum():,.2f} in total over four weeks, out of RM{miss.rm_tried.sum():,.0f} that cheats got past the rules).
+**{leak_by_account_age(F, hold, reject):.0%} of the cheat money still paid falls on an account's first three days**, before it has
+built up a history to judge. A low cap on new accounts' first days (or holding their first payouts) is the cheapest fix for most of the leak.
+'''))
+""")
+md(r"""
+### What each kind of mistake costs
+
+A false alarm and a missed cheat cost different things. A **missed cheat** pays sponsor money to a cheater instead of a shelter. A **false alarm** costs reviewer time if the day is held; if it is rejected, it costs an appeal, honest money that never reaches the shelter when the person does not appeal, and goodwill if they give up. The assumptions are listed in the first table and can be changed in `COST_ASSUMPTIONS`. Costs are in RM per RM1,000 of sponsor money the rules would pay out, on the same cross-validated decisions as above.
+""")
+code(r"""
+display(pd.Series(COST_ASSUMPTIONS).to_frame("assumption (change to test)"))
+def flags_from(score, ext=None):
+    th_, tr_ = thresholds(F, score)
+    return decide(score, np.zeros(len(F), int) if ext is None else ext, th_, tr_)
+none_ = np.zeros(len(F), dtype=bool)
+cv_flags = {"Rules only": (none_, none_),
+            "Velocity rule": flags_from(F.actions_per_active_day.to_numpy(float)),
+            "Logistic regression (base features)": flags_from(scores["1. Logistic regression"]),
+            "Boosted trees + graph": flags_from(scores[best]),
+            "Final system (+ extreme signals)": (hold, reject)}
+cost_table = pd.DataFrame({k: mistake_costs(F, h_, r_) for k, (h_, r_) in cv_flags.items()}).T.round(2)
+cost_table
+""")
+code(r"""
+sweep = threshold_sweep(F, scores[best], extreme)
+chosen = sweep[(sweep["hold line (honest days above it, %)"] == 3) & (sweep["reject line (%)"] == 0.5)]
+rank = int(chosen.index[0]) + 1
+display(sweep.head(8))
+best_row = sweep.iloc[0]
+fin_c, rules_c = cost_table.loc["Final system (+ extreme signals)"], cost_table.loc["Rules only"]
+biggest = fin_c.drop("Total cost per RM1,000").idxmax()
+display(Markdown(f'''
+**Reading the costs.** With these assumptions, mistakes under rules only cost **RM{rules_c["Total cost per RM1,000"]:.0f} per RM1,000**,
+almost all of it cheat money. The final system cuts that to **RM{fin_c["Total cost per RM1,000"]:.1f}**; its largest remaining cost is
+"{biggest.lower()}" (RM{fin_c[biggest]:.1f}). So the model now costs more through honest people and reviewer time than through cheats,
+which is the right way round, and it is where the next improvements should go (fewer false alarms on office teams).
+On these *seen* attacks the extreme-signal layer adds cost (RM{fin_c["Total cost per RM1,000"]:.1f} against RM{cost_table.loc["Boosted trees + graph", "Total cost per RM1,000"]:.1f}
+for the trees alone), because it holds more honest days; it earns its place on attacks the model has never seen (section 9),
+which is the risk that matters once real cheaters adapt.
+The lines used in the app (hold the riskiest 3% of honest days' score level, reject the riskiest 0.5%) rank **{rank} of {len(sweep)}** settings in the sweep;
+the cheapest is hold {best_row.iloc[0]:g}% / reject {best_row.iloc[1]:g}% at RM{best_row.iloc[-1]:.1f} against RM{chosen.iloc[0, -1]:.1f}.
+The sweep uses the same cross-validated scores it ranks, so any change of lines should be confirmed on the locked holdout of section 8 first.
+'''))
+""")
+
+md(r"""
+## 11. Export for the live server
 
 The final model is trained on all data and exported as plain JSON (trees, thresholds and honest signal limits). The server function scores with the same algorithm; we check the export reproduces scikit-learn exactly.
 """)
@@ -249,7 +390,7 @@ print(f"verifur_fraud_model.json: {os.path.getsize('verifur_fraud_model.json') /
 """)
 
 md(r"""
-## 11. Operating cost per 1,000 active users
+## 12. Operating cost per 1,000 active users
 
 The two models never call a paid API. The cat-or-dog check runs **in the browser** (ONNX Runtime Web, model trained in the [pet-check notebook](https://www.kaggle.com/code/chowkuanlaw/verifur-petcheck)), and the fraud model is a few hundred small trees scored in plain TypeScript inside one nightly settlement function. So the cost is ordinary hosting: a Vercel Pro team (Singapore region), a Neon Postgres database and a transactional email service for sign-in codes.
 
@@ -329,15 +470,85 @@ md(r"""
 """)
 
 md(r"""
-## 12. Summary and limits
+## 13. Money raised per 1,000 sign-ups against running cost
 
-- **Rules only:** RM203 of every RM1,000 paid goes to cheaters (ladder table, section 6).
-- **Final system** (boosted trees + graph features + extreme signals): **RM0.16 per RM1,000**, stopping 99.94% of cheat money, with 3.2% of honest money delayed for review and 0.94% rejected.
-- **Unseen attacks:** the model alone catches 0% to 80% depending on the strategy (self-clicks 80%, scripted bots 61%, slow cheaters 50%, click farms 46%, rings 0.3%, recycled photos 0%). With the extreme-signal layer, five of six strategies are caught 89% to 100% of the time. The exception is recycled photos (2.8%), where the photo rules already stop 76% of the money.
-- **Error analysis:** false alarms fall on honest look-alikes (office teams, group-chat sharers, night-shift workers, VPN users) at two to four times the base rate; 5.3% of honest people see at least one rejected day, which they can appeal.
-- **Cost:** see section 11; inference runs in the browser and in a nightly function, so hosting is mostly a fixed platform fee.
+Section 12 prices hosting for 1,000 users who are all as active as the simulated participants. Real sign-ups are less active: many people join and act a few times, or never. So this section starts from **1,000 sign-ups** and three funnels, from cautious to strong. **These funnel numbers are assumptions, not measurements**; VeriFur has no real users yet, and the first pilot should replace them.
 
-**Limits.** The cheating here is simulated from documented recipes, so scores on *seen* attacks are optimistic; the unseen-attack test and the real red-team test (next version) are the numbers to trust. Office teams are the honest group most like a ring. The closed-circle signal assumes a ring cannot get outsiders to open its links; a ring that pays outsiders to open, or that spreads over months, would weaken it, which is what the red team will test. The model relies heavily on action volume, so cheaters who stay at honest volumes are the main open risk. Photo checks (cat-or-dog model, duplicate hash) are validated in the separate [pet-check notebook](https://www.kaggle.com/code/chowkuanlaw/verifur-petcheck). Cost figures use list prices and the simulated activity level; real traffic will differ.
+What is counted:
+- **Money raised** is sponsor money that verified honest actions route to shelters, after the final system's rejections (held money is assumed approved after review). It needs sponsors with budget to match it; sponsor budget is assumed not to run out.
+- **Cheat money stopped** is the money the rules alone would have paid to cheats, minus what the final system still pays, with cheating accounts at the simulated ratio to honest ones.
+- **Running cost** is hosting (section 12, kept at its full-activity figure as an upper bound, since most of it is fixed), reviewer time for held days and appeals (section 10's assumptions) and bank-transfer fees for paying shelters.
+""")
+code(r"""
+FUNNEL = {  # assumptions, not measurements: replace with pilot data
+    "Cautious": {"share of sign-ups who act in a month": 0.25, "activity vs a simulated participant": 0.50},
+    "Middle":   {"share of sign-ups who act in a month": 0.40, "activity vs a simulated participant": 0.75},
+    "Strong":   {"share of sign-ups who act in a month": 0.60, "activity vs a simulated participant": 1.00},
+}
+PAYOUT = {"shelters paid per month": 10, "RM per bank transfer": 0.50}   # assumed: one monthly transfer per shelter
+display(pd.DataFrame(FUNNEL).T)
+print(f"Cheating accounts are kept at the simulated ratio: {100 * (acc.label != 'honest').sum() / len(H):.0f} per 100 honest accounts (an assumption too).")
+per_pp = 30 / SimConfig().days / len(H)                        # per simulated honest participant, per 30 days
+rule_pay_pp = F.day_rule_pay_rm.sum() * per_pp                 # money the rules pass, cheats included at the simulated ratio
+c_fin = mistake_costs(F, hold, reject)
+c_rules = mistake_costs(F, none_, none_)
+funds_pp = funds_myr / 1000                                    # section 12: honest money to shelters after rejections
+stopped_pp = (c_rules["Cheat money paid (missed cheats)"] - c_fin["Cheat money paid (missed cheats)"]) / 1000 * rule_pay_pp
+leak_pp = c_fin["Cheat money paid (missed cheats)"] / 1000 * rule_pay_pp
+labour_pp = (c_fin["Reviewer time for held days"] + c_fin["Reviewer time for appeals"]) / 1000 * rule_pay_pp
+hosting_rm = total_usd * USD_TO_MYR
+fees_rm = PAYOUT["shelters paid per month"] * PAYOUT["RM per bank transfer"]
+rows = {}
+for name, f in FUNNEL.items():
+    eq = 1000 * f["share of sign-ups who act in a month"] * f["activity vs a simulated participant"]
+    raised, labour = funds_pp * eq, labour_pp * eq
+    cost_rm = hosting_rm + labour + fees_rm
+    sponsor_spend = raised + leak_pp * eq
+    rows[name] = {"people who act": 1000 * f["share of sign-ups who act in a month"],
+                  "money raised for shelters (RM/month)": raised,
+                  "cheat money stopped vs rules only (RM/month)": stopped_pp * eq,
+                  "hosting (RM/month)": hosting_rm, "review + appeals (RM/month)": labour,
+                  "transfer fees (RM/month)": fees_rm, "total running cost (RM/month)": cost_rm,
+                  "running cost as % of money raised": 100 * cost_rm / raised,
+                  "platform fee on sponsor budgets to break even (%)": 100 * cost_rm / sponsor_spend}
+econ = pd.DataFrame(rows).T
+econ.round(1)
+""")
+code(r"""
+mid = econ.loc["Middle"]
+display(Markdown(f'''
+**Reading the money table.** In the middle funnel, 1,000 sign-ups route about **RM{mid["money raised for shelters (RM/month)"]:,.0f} a month** to shelters
+and stop about **RM{mid["cheat money stopped vs rules only (RM/month)"]:,.0f}** of sponsor money that rules alone would have paid to cheats.
+Running VeriFur for them costs about **RM{mid["total running cost (RM/month)"]:,.0f} a month** ({mid["running cost as % of money raised"]:.0f}% of the money raised),
+so a platform fee of about {mid["platform fee on sponsor budgets to break even (%)"]:.0f}% on sponsor budgets would cover it. Hosting is mostly a fixed monthly fee,
+so at a few thousand sign-ups the cost share falls quickly, while review time grows with activity. In the cautious funnel the fixed hosting fee weighs more
+({econ.loc["Cautious", "running cost as % of money raised"]:.0f}% of money raised), which is why a first pilot should run on the free tiers, as the live demo does.
+The fraud layer pays for itself on its own terms: the cheat money it stops is
+{mid["cheat money stopped vs rules only (RM/month)"] / mid["total running cost (RM/month)"]:.1f} times the total running cost in the middle funnel.
+'''))
+""")
+
+md("## 14. Summary and limits")
+code(r"""
+u = unseen["Never seen: model + extreme signals"]
+hon = h.groupby("trait").flag.mean()
+display(Markdown(f'''
+- **Baselines, same locked holdout (section 8):** rules only let **RM{pt["Rules only"][key]:.0f}** of every RM1,000 reach cheats, a hand-written velocity rule
+  RM{pt[VEL][key]:.1f}, logistic regression on all features RM{pt[LR][key]:.2f}, and the **final system RM{pt[FIN][key]:.2f}**
+  (95% interval RM{ci[FIN].loc[key, "low"]:.2f}–{ci[FIN].loc[key, "high"]:.2f}), with lines drawn on training data only.
+- **Honest cost on the holdout:** {pt[FIN]["Honest money delayed for review (%)"]:.1f}% of honest money delayed for review and {pt[FIN]["Honest money rejected (%)"]:.2f}% rejected;
+  {pt[FIN]["Honest people with a rejected day (%)"]:.1f}% of honest people have at least one rejected day, which they can appeal.
+- **A week ahead:** trained on weeks 1–3 and tested on other people's week 4, RM{later_dec[FIN][3][key]:.2f} per RM1,000 reaches cheats.
+- **Unseen attacks (section 9):** with the extreme-signal layer, {(u >= 0.85).sum()} of {len(u)} strategies are caught at least 85% of the time even when never seen in training;
+  the weakest is {u.idxmin().replace("_", " ")} ({u.min():.0%}), where the photo rules already stop {unseen.loc[u.idxmin(), "Money already stopped by rules"]:.0%} of its money.
+- **Errors (section 10):** false alarms fall on honest look-alikes (office teams {hon.get("office_team", float("nan")):.1%} of days flagged, against {hon.get("none", float("nan")):.1%} for people with no look-alike trait).
+  Mistakes cost RM{fin_c["Total cost per RM1,000"]:.1f} per RM1,000 under the final system against RM{rules_c["Total cost per RM1,000"]:.0f} with rules only.
+- **Money (section 13):** in the middle funnel, 1,000 sign-ups raise about RM{mid["money raised for shelters (RM/month)"]:,.0f} a month for shelters, against a running cost of
+  RM{mid["total running cost (RM/month)"]:,.0f} ({mid["running cost as % of money raised"]:.0f}%), and the fraud layer stops RM{mid["cheat money stopped vs rules only (RM/month)"]:,.0f} of cheat money.
+'''))
+""")
+md(r"""
+**Limits.** The cheating here is simulated from documented recipes, so scores on *seen* attacks are optimistic; the locked holdout, the later-week test and the unseen-attack test are the numbers to trust, and a real red-team test is the next step. Office teams are the honest group most like a ring. The closed-circle signal assumes a ring cannot get outsiders to open its links; a ring that pays outsiders to open, or that spreads over months, would weaken it. The model relies heavily on action volume, so cheaters who stay at honest volumes are the main open risk. The cost of mistakes and the money per 1,000 sign-ups rest on stated assumptions (reviewer pay and time, appeal rates, how active real sign-ups are, the share of cheating accounts) that a pilot must replace with measurements. Photo checks (cat-or-dog model, duplicate hash) are validated in the separate [pet-check notebook](https://www.kaggle.com/code/chowkuanlaw/verifur-petcheck). Cost figures use list prices; real traffic will differ.
 """)
 
 nb["cells"] = C
