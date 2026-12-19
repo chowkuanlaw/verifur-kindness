@@ -6,7 +6,7 @@ Entry for the [PetFinder.my – AI Fur Good](https://www.kaggle.com/competitions
 
 - Kaggle notebooks: [fraud model](https://www.kaggle.com/code/chowkuanlaw/verifur-kindness) · [cat-or-dog photo check](https://www.kaggle.com/code/chowkuanlaw/verifur-petcheck)
 - Live demo: https://verifur-kindness.vercel.app (public reviewer key for judges: `demo-admin`. It opens the review queue and can settle or approve the simulated money, but it cannot wipe the demo; that needs a private owner key)
-- Demo video: https://youtu.be/OgAE10Aha3g
+- Demo video: https://youtu.be/to-iSZpJtNQ
 
 ## The app
 
