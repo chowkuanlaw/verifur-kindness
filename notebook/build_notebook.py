@@ -177,7 +177,7 @@ md(r"""
 
 Sections 6 and 7 use cross-validation, and there the hold and reject lines are drawn on the same out-of-fold scores they are then judged on. That flatters every model a little. This section is the stricter test the headline numbers should be read against:
 
-- **A locked test set.** A quarter of people and cheating groups are set aside before anything is trained. Nobody in it, and no member of any ring, farm or sock-puppet group in it, appears in training.
+- **A locked test set.** A quarter of people and cheating groups are set aside before anything is trained. Nobody in it, and no member of any ring, farm or sock-puppet group in it, appears in training. The split is stratified by strategy, so every kind of cheat has groups on both sides (with only 4 bot operators, 2 click farms and 3 rings, a plain split can leave a whole strategy out of the test set).
 - **Lines drawn on training data only.** Each system's hold and reject lines (the riskiest 3% and 0.5% of honest *training* days) and the extreme-signal limits come from the training rows, using out-of-fold scores inside the training set. The test set is scored once.
 - **The same split for every system**, from rules only to the final system, so the comparison is like for like.
 - **95% intervals** from bootstrap resamples of whole people and cheating groups, because the days of one person or one ring are not independent.
@@ -188,6 +188,8 @@ code(r"""
 test_mask = split_holdout(F)
 print(f"Locked test set: {test_mask.sum():,} account-days from {F.loc[test_mask, 'account_id'].nunique():,} accounts "
       f"({F.loc[test_mask, 'is_fraud'].mean():.1%} cheating). Training: {(~test_mask).sum():,} account-days.")
+display(pd.DataFrame({"groups in training": F[~test_mask].groupby("label").group.nunique(),
+                      "groups in locked test set": F[test_mask].groupby("label").group.nunique()}).fillna(0).astype(int))
 display(leakage_audit(F, fold, test_mask))
 single_feature_auc(F)
 """)
@@ -546,6 +548,22 @@ display(Markdown(f'''
 - **Money (section 13):** in the middle funnel, 1,000 sign-ups raise about RM{mid["money raised for shelters (RM/month)"]:,.0f} a month for shelters, against a running cost of
   RM{mid["total running cost (RM/month)"]:,.0f} ({mid["running cost as % of money raised"]:.0f}%), and the fraud layer stops RM{mid["cheat money stopped vs rules only (RM/month)"]:,.0f} of cheat money.
 '''))
+""")
+code(r"""
+# every headline number in one file, so the writeup can be checked against the run
+headline = {"personas": persona_source,
+            "cv_ladder": {k: {kk: float(vv) for kk, vv in v.items()} for k, v in results.items()},
+            "holdout": {k: {kk: float(vv) for kk, vv in v[3].items()} for k, v in holdout_dec.items()},
+            "holdout_ci_rm_per_1000": {k: [float(v[4].loc[key, "low"]), float(v[4].loc[key, "high"])] for k, v in holdout_dec.items()},
+            "week4": {k: {kk: float(vv) for kk, vv in v[3].items()} for k, v in later_dec.items()},
+            "unseen": unseen.round(4).to_dict(), "flag_rate_by_trait": hon.round(4).to_dict(),
+            "leak_on_first_3_days": leak_by_account_age(F, hold, reject), "misses_by_attack": miss.to_dict(),
+            "mistake_costs": cost_table.to_dict(), "sweep_best": sweep.iloc[0].to_dict(), "sweep_rank_of_chosen": rank,
+            "cost_usd_month": float(total_usd), "funds_myr_per_1000_active": float(funds_myr), "economics": econ.round(2).to_dict(),
+            "counts": {"accounts": int(len(acc)), "honest": int(len(H)), "actions": int(len(act)), "opens": int(len(opn)),
+                       "account_days": int(len(F)), "cheat_day_share": float(F.is_fraud.mean())}}
+json.dump(headline, open("verifur_headline.json", "w"), indent=1, default=float)
+print("wrote verifur_headline.json")
 """)
 md(r"""
 **Limits.** The cheating here is simulated from documented recipes, so scores on *seen* attacks are optimistic; the locked holdout, the later-week test and the unseen-attack test are the numbers to trust, and a real red-team test is the next step. Office teams are the honest group most like a ring. The closed-circle signal assumes a ring cannot get outsiders to open its links; a ring that pays outsiders to open, or that spreads over months, would weaken it. The model relies heavily on action volume, so cheaters who stay at honest volumes are the main open risk. The cost of mistakes and the money per 1,000 sign-ups rest on stated assumptions (reviewer pay and time, appeal rates, how active real sign-ups are, the share of cheating accounts) that a pilot must replace with measurements. Photo checks (cat-or-dog model, duplicate hash) are validated in the separate [pet-check notebook](https://www.kaggle.com/code/chowkuanlaw/verifur-petcheck). Cost figures use list prices; real traffic will differ.

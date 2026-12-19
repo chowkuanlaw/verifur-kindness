@@ -59,9 +59,14 @@ PLAIN = {   # plain words for the features that show up as reasons
 
 
 def split_holdout(F: pd.DataFrame, test_frac=0.25, seed=SEED + 1) -> np.ndarray:
-    """Lock away a quarter of people and cheating groups. Nothing about them is used until the final test."""
+    """Lock away a quarter of people and cheating groups. Nothing about them is used until the final test.
+
+    Stratified by label (honest or cheating strategy), so every strategy has groups on both sides;
+    otherwise a strategy with only a few groups (4 bot operators, 2 click farms, 3 rings) can be
+    missing from the locked set and the money figures would describe a different mix of cheats.
+    """
     cv = StratifiedGroupKFold(n_splits=round(1 / test_frac), shuffle=True, random_state=seed)
-    _, te = next(cv.split(F, F.is_fraud, F.group))
+    _, te = next(cv.split(F, F.label, F.group))
     test = np.zeros(len(F), dtype=bool)
     test[te] = True
     return test
