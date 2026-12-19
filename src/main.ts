@@ -217,7 +217,7 @@ async function me() {
 // ---------------------------------------------------------------- sponsor
 async function sponsor() {
   const d = await api<any>("sponsor");
-  const mny = d.money, v = d.model.validation ?? {}, r0 = d.model.rules_only ?? {};
+  const mny = d.money, v = d.model.validation ?? {}, r0 = d.model.rules_only ?? {}, ho = d.model.holdout ?? {}, hf = ho.final ?? {};
   const totalVerified = Object.values(d.verified_actions as Record<string, number>).reduce((s, x) => s + x, 0);
   const sim = d.simulated;
   return page("Sponsor dashboard", `
@@ -249,7 +249,7 @@ async function sponsor() {
       <li><b>Extreme-signal check</b> catches new kinds of cheating the model has not seen: two signals far outside honest behaviour put the day on hold, three reject it.</li>
       <li><b>People decide the grey cases.</b> Held days go to a reviewer, and anyone can appeal.</li>
     </ol>
-    <p class="muted small">Validated in the Kaggle notebook on simulated Malaysian participants: with the basic checks alone, ${rm(Number(r0["RM to cheats per RM1,000 paid"] ?? 0))} of every RM1,000 reaches cheaters; with the full system, ${rm(Number(v["RM to cheats per RM1,000 paid"] ?? 0))}. ${Number(v["Honest money delayed for review (%)"] ?? 0).toFixed(1)}% of honest money is held for review.</p>
+    <p class="muted small">Tested in the Kaggle notebook on simulated Malaysian participants the model never saw (a locked quarter of people and cheating groups): with the basic checks alone, ${rm(Number(ho.rules_only?.["RM to cheats per RM1,000 paid"] ?? r0["RM to cheats per RM1,000 paid"] ?? 0))} of every RM1,000 reaches cheaters; with the full system, ${rm(Number(hf["RM to cheats per RM1,000 paid"] ?? v["RM to cheats per RM1,000 paid"] ?? 0))}. ${Number(hf["Honest money delayed for review (%)"] ?? v["Honest money delayed for review (%)"] ?? 0).toFixed(1)}% of honest money is held for review.</p>
   </section>`);
 }
 

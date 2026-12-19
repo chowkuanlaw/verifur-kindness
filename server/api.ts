@@ -10,6 +10,7 @@ import { QUIZ, QUIZ_LENGTH } from "./demo.js";
 import {
   dayDate, dayIndex, getChallenge, getModel, invalidateCache, loadChallenge, mytMs, payout, settle, type Challenge,
 } from "./settle.js";
+import { HOLDOUT } from "./model/holdout.js";
 import { ACTION_PRICE_RM, DAILY_CAP_RM, MYT_OFFSET_MS, type ActionType, type RuledAction } from "./engine/types.js";
 import { PETCHECK_THRESHOLD } from "./engine/petcheck.js";
 import { NEAR_DUP_BITS, PHOTO_MAX_AGE_H, QUIZ_MIN_MEAN_MS, SHARE_MIN_OPENERS } from "./engine/rules.js";
@@ -434,6 +435,7 @@ async function sponsorDashboard() {
       thresholds: m.thresholds, trees: m.trees.length, features: m.features.length,
       validation: final,
       rules_only: v["0. Rules only"] ?? null,
+      holdout: HOLDOUT,
     },
   };
 }
