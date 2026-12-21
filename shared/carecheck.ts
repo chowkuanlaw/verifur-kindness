@@ -6,9 +6,10 @@
 // Anything else goes to a person, who can approve or decline it. The model never declines on its own.
 import { cosine, PHOTO_MATCH_MAX_DIST } from "./photomatch.js";
 
-// Placeholder until the private real-data test sets it: the largest level that releases at most 5% of
-// another pet's photos from the same rescuer on one half of PetFinder.my rescuers.
-export const CARE_SAME_PET_MAX_DIST = 0.4;
+// Set on real PetFinder.my photos (private notebook verifur-gap-private): the largest level that released at most 5%
+// of another pet's photos from the same rescuer on half A of rescuers. On the unseen half B it released 36% of genuine
+// update photos automatically (dogs 38%, cats 34%) and 3.4% of same-rescuer wrong pets; the rest go to a person.
+export const CARE_SAME_PET_MAX_DIST = 0.44;
 
 export type CareStatus = "released" | "review";
 export interface CareDecision { status: CareStatus; reason: string; copy_dist: number | null; same_pet_dist: number | null }
