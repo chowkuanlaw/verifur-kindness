@@ -65,10 +65,25 @@ PLAIN = {   # plain words for the features that show up as reasons
 def split_holdout(F: pd.DataFrame, test_frac=0.25, seed=SEED + 1) -> np.ndarray:
     """Lock away a quarter of people and cheating groups. Nothing about them is used until the final test.
 
-    Stratified by label (honest or cheating strategy), so every strategy has groups on both sides;
-    otherwise a strategy with only a few groups (4 bot operators, 2 click farms, 3 rings) can be
-    missing from the locked set and the money figures would describe a different mix of cheats.
+    The split is made strategy by strategy: each label's groups (honest people, rings, farms, bot operators,
+    sock-puppet groups) are shuffled and a quarter of them, at least one, go to the locked set, keeping at
+    least one in training. So every strategy is on both sides, even those with only a few groups
+    (2 click farms, 3 rings, 4 bot operators). A stratified group k-fold balances rows, not groups,
+    and with real personas it left every click farm and bot operator in training.
     """
+    rng = np.random.default_rng(seed)
+    test_groups = []
+    for label in sorted(F.label.unique()):
+        groups = np.sort(F.loc[F.label == label, "group"].unique())
+        if len(groups) < 2:
+            continue
+        n_test = min(max(1, int(np.floor(test_frac * len(groups) + 0.5))), len(groups) - 1)
+        test_groups.extend(rng.permutation(groups)[:n_test])
+    return F.group.isin(test_groups).to_numpy()
+
+
+def split_holdout_v6(F: pd.DataFrame, test_frac=0.25, seed=SEED + 1) -> np.ndarray:
+    """The v5/v6 split (stratified group k-fold on the label), kept only to compare against."""
     cv = StratifiedGroupKFold(n_splits=round(1 / test_frac), shuffle=True, random_state=seed)
     _, te = next(cv.split(F, F.label, F.group))
     test = np.zeros(len(F), dtype=bool)

@@ -25,7 +25,7 @@ This notebook builds and validates the fraud layer: the part that decides which 
 | 4 | **Rules-only baseline**: how much sponsor money cheaters take with simple checks |
 | 5–6 | Account-day features, then a model ladder with **cross-validation grouped by cheating group** |
 | 7 | An **extreme-signal layer** learned from honest behaviour only |
-| 8 | **Baselines on a locked holdout**: rules, a one-feature velocity rule and logistic regression against the final system, on the same unseen people, with thresholds set on training data only and 95% intervals; a later-week test; a leakage audit |
+| 8 | **Baselines on a locked holdout**: rules, a one-feature velocity rule and logistic regression against the final system, on the same unseen people, with thresholds set on training data only and 95% intervals; a later-week test; a leakage audit; a check that the choice of split does not drive the result |
 | 9 | The **unseen-attack test**: each cheating strategy removed from training, then tested |
 | 10 | **Error analysis**: who gets false alarms, real examples of false alarms and missed cheats, and what each kind of mistake costs in RM |
 | 11 | Export of the model the live server uses, with a parity check |
@@ -182,7 +182,7 @@ md(r"""
 
 Sections 6 and 7 use cross-validation, and there the hold and reject lines are drawn on the same out-of-fold scores they are then judged on. That flatters every model a little. This section is the stricter test the headline numbers should be read against:
 
-- **A locked test set.** A quarter of people and cheating groups are set aside before anything is trained. Nobody in it, and no member of any ring, farm or sock-puppet group in it, appears in training. The split is stratified by strategy, so every kind of cheat has groups on both sides (with only 4 bot operators, 2 click farms and 3 rings, a plain split can leave a whole strategy out of the test set).
+- **A locked test set.** A quarter of people and cheating groups are set aside before anything is trained. Nobody in it, and no member of any ring, farm or sock-puppet group in it, appears in training. The split is made strategy by strategy: a quarter of each strategy's groups, and at least one, go to the test set, so every kind of cheat has groups on both sides (there are only 2 click farms, 3 rings and 4 bot operators). Up to version 6 this notebook used a stratified group k-fold, which balances rows rather than groups; with the real personas it left both click farms and all four bot operators in training. The table below shows the groups on each side, and a check after the results compares the two splits and ten other random splits.
 - **Lines drawn on training data only.** Each system's hold and reject lines (the riskiest 3% and 0.5% of honest *training* days) and the extreme-signal limits come from the training rows, using out-of-fold scores inside the training set. The test set is scored once.
 - **The same split for every system**, from rules only to the final system, so the comparison is like for like.
 - **95% intervals** from bootstrap resamples of whole people and cheating groups, because the days of one person or one ring are not independent.
@@ -247,6 +247,70 @@ The price is paid by honest people: the final system delays {pt[FIN]["Honest mon
 values, so its hold and reject lines land on the same value and every flagged day is rejected outright).
 In the later-week test the final system lets RM{lp[key]:.2f} per RM1,000 through and rejects {lp["Honest money rejected (%)"]:.2f}% of honest money,
 so the result holds a week ahead. These holdout figures, not the cross-validated ones in sections 6 and 7, are the ones to quote.
+'''))
+""")
+
+md(r"""
+### Does the split drive the result?
+
+A single locked split is one draw, and with only a few groups of some cheats it can tilt the figures. Here the four main systems are trained and tested again, without intervals, on the split used up to version 6 (which left the click farms and bot operators out of the test set) and on ten more strategy-by-strategy splits with other random seeds. If the final system's figures stay small and its lead over the baselines holds across splits, the headline does not hang on one lucky draw.
+""")
+code(r"""
+SPLIT_SYSTEMS = ["Rules only", VEL, LR, FIN]
+SPLIT_COLS = [key, "Cheat money stopped (%)", "Honest money delayed for review (%)", "Honest money rejected (%)"]
+N_SPLITS = 3 if SMOKE_TEST else 10
+
+def split_run(mask):
+    Ftr_, Fte_ = F[~mask].reset_index(drop=True), F[mask].reset_index(drop=True)
+    out = {}
+    for name in SPLIT_SYSTEMS:
+        s_, h_, r_ = fit_and_decide(Ftr_, Fte_, SYSTEMS[name])
+        out[name] = holdout_metrics(Fte_, s_, h_, r_)
+    return out
+
+def missing_strategies(mask):
+    cheats = sorted(set(F.label) - {"honest"})
+    return [c for c in cheats if not mask[(F.label == c).to_numpy()].any()]
+
+t0 = time.time()
+old_mask = split_holdout_v6(F)
+split_res = {"Split used up to v6": split_run(old_mask)}
+split_missing = {"Split used up to v6": missing_strategies(old_mask), "This notebook's split": missing_strategies(test_mask)}
+for i in range(N_SPLITS):
+    m_ = split_holdout(F, seed=SEED + 101 + i)
+    split_res[f"seed {i + 1}"] = split_run(m_)
+    split_missing[f"seed {i + 1}"] = missing_strategies(m_)
+others_missing = sorted({c for i in range(N_SPLITS) for c in split_missing[f"seed {i + 1}"]})
+print(f"{1 + N_SPLITS} extra splits in {time.time() - t0:.0f}s.")
+print("Cheating strategies missing from the test set: "
+      + "; ".join(f"{k}: {', '.join(v) if v else 'none'}" for k, v in split_missing.items() if not k.startswith("seed"))
+      + f"; the {N_SPLITS} other splits: {', '.join(others_missing) if others_missing else 'none'}")
+rows = {}
+for name in SPLIT_SYSTEMS:
+    seeds = pd.DataFrame([split_res[f"seed {i + 1}"][name] for i in range(N_SPLITS)])
+    for col in SPLIT_COLS:
+        rows[(name, col)] = {"This notebook's split": pt[name][col],
+                             "Split used up to v6": split_res["Split used up to v6"][name][col],
+                             f"{N_SPLITS} other splits: median": seeds[col].median(),
+                             "lowest": seeds[col].min(), "highest": seeds[col].max()}
+split_table = pd.DataFrame(rows).T
+split_table.round(2)
+""")
+code(r"""
+fin_seeds = pd.DataFrame([split_res[f"seed {i + 1}"][FIN] for i in range(N_SPLITS)])
+lr_seeds = pd.DataFrame([split_res[f"seed {i + 1}"][LR] for i in range(N_SPLITS)])
+rules_seeds = pd.DataFrame([split_res[f"seed {i + 1}"]["Rules only"] for i in range(N_SPLITS)])
+v6s = split_res["Split used up to v6"]
+fin_beats_lr = int((fin_seeds[key] <= lr_seeds[key]).sum())
+display(Markdown(f'''
+**Reading the split check.** On the split used up to version 6, with no click farms or bot operators in the test set, rules only let
+RM{v6s["Rules only"][key]:.0f} per RM1,000 reach cheats and the final system RM{v6s[FIN][key]:.2f}. On this notebook's split, which has every strategy,
+the figures are RM{pt["Rules only"][key]:.0f} and RM{pt[FIN][key]:.2f}. Across {N_SPLITS} other strategy-by-strategy splits, rules only let
+RM{rules_seeds[key].median():.0f} through (RM{rules_seeds[key].min():.0f}–{rules_seeds[key].max():.0f}) and the final system RM{fin_seeds[key].median():.2f}
+(RM{fin_seeds[key].min():.2f}–{fin_seeds[key].max():.2f}), delaying {fin_seeds["Honest money delayed for review (%)"].median():.1f}% and rejecting
+{fin_seeds["Honest money rejected (%)"].median():.2f}% of honest money (medians). The final system lets through no more than logistic regression on
+all 34 features in {fin_beats_lr} of {N_SPLITS} splits. Rules-only figures swing most, because whether a bot operator or click farm lands in the test set
+changes how much cheat money there is to pay.
 '''))
 """)
 
