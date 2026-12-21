@@ -108,7 +108,8 @@ def apply_probation(F: pd.DataFrame, hold: np.ndarray, reject: np.ndarray, mode:
     late = wait * (settle == 0)
     held = total * hold + wait * (settle == 1)
     rejected = total * reject + wait * (settle == 2)
-    return {"now": now, "late": late, "held": held, "rejected": rejected, "on": on & (wait > 0)}
+    return {"now": now, "late": late, "held": held, "rejected": rejected, "on": on & (wait > 0),
+            "rejected_day": reject | ((wait > 0) & (settle == 2))}
 
 
 def probation_metrics(F: pd.DataFrame, out: dict) -> dict:
@@ -116,12 +117,13 @@ def probation_metrics(F: pd.DataFrame, out: dict) -> dict:
     total = F.day_rule_pay_rm.to_numpy(float)
     frac_fraud = np.divide(F.day_fraud_pay_rm.to_numpy(float), total, out=np.zeros(len(F)), where=total > 0)
     honest_mask = (F.label == "honest").to_numpy()
-    f = {k: (v * frac_fraud).sum() for k, v in out.items() if k != "on"}
-    h = {k: (v * (1 - frac_fraud)).sum() for k, v in out.items() if k != "on"}
+    money = ("now", "late", "held", "rejected")
+    f = {k: (out[k] * frac_fraud).sum() for k in money}
+    h = {k: (out[k] * (1 - frac_fraud)).sum() for k in money}
     paid = sum((out[k]).sum() for k in ("now", "late"))
     h_total = sum(h.values())
     f_total = sum(f.values())
-    rej_people = F.loc[(out["rejected"] > 0) & honest_mask, "account_id"].nunique()
+    rej_people = F.loc[out["rejected_day"] & honest_mask, "account_id"].nunique()   # same count as holdout_metrics
     delayed_people = F.loc[out["on"] & honest_mask, "account_id"].nunique()
     n_honest = max(F.loc[honest_mask, "account_id"].nunique(), 1)
     return {

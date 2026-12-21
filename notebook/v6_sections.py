@@ -143,7 +143,8 @@ pd.DataFrame(mim_rows).T
     code(r'''
 u5, uL, u6 = (mim_dec[("never seen", k)][0] for k in SYS6)
 s5, sL, s6_ = (mim_dec[("seen", k)][0] for k in SYS6)
-kept6 = {k: bool(keep_policy(mim_dec[("never seen", k)][0], u5) and mim_dec[("seen", k)][0][key] <= s5[key] + 1e-9)
+# "no worse when seen" compares to the cent per RM1,000, so rounding noise in the paid total does not decide it
+kept6 = {k: bool(keep_policy(mim_dec[("never seen", k)][0], u5) and round(mim_dec[("seen", k)][0][key], 2) <= round(s5[key], 2))
          for k in list(SYS6)[1:]}
 ci_u5, ci_u6 = mim_dec[("never seen", "v5 final")][1], mim_dec[("never seen", list(SYS6)[2])][1]
 kept6_names = [k for k, v in kept6.items() if v]
