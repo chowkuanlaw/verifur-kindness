@@ -27,7 +27,7 @@ export async function seed(flags: string[] = []): Promise<string[]> {
   const say = (...xs: unknown[]) => { const line = xs.join(" "); log.push(line); console.log(line); };
   args = new Set(flags);
   if (args.has("--reset")) {
-    for (const t of ["ledger", "settlements", "opens", "actions", "login_codes", "accounts", "devices", "networks", "pets", "shelters", "challenges"])
+    for (const t of ["releases", "care_updates", "ledger", "settlements", "opens", "actions", "login_codes", "accounts", "devices", "networks", "pets", "shelters", "challenges"])
       await q(`drop table if exists ${t} cascade`);
     say("Reset: dropped all tables");
   }

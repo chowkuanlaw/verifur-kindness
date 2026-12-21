@@ -27,7 +27,7 @@ const ACTIONS = [
 
 // ---------------------------------------------------------------- router
 type View = (params: URLSearchParams) => Promise<string | void>;
-const views: Record<string, View> = { "": home, join, share, moment, quiz, visit, me, sponsor, shelters, shelter, review, qr };
+const views: Record<string, View> = { "": home, join, share, moment, quiz, visit, me, sponsor, shelters, shelter, review, qr, care };
 
 async function render() {
   const [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
@@ -246,6 +246,11 @@ async function sponsor() {
     <section class="card"><h2>Shelters funded</h2><table class="data">
       ${d.shelters.map((s: any) => `<tr><td><a href="#/shelter?id=${s.id}">${esc(s.name)}</a></td><td>${rm(s.rm)}</td></tr>`).join("") || `<tr><td>None yet</td></tr>`}</table></section>
   </div>
+  <section class="card"><h2>Released in stages, against care updates</h2>
+    <p class="muted small">Shelters receive earned money each time they post a new photo of a funded pet. The photo is checked on the phone (a real cat or dog, not a copy of an earlier photo, the same animal as before); anything unclear goes to a person.</p>
+    <div class="tiles"><div class="tile"><span>Released after a care update</span><b>${rm(mny.released_after_care_rm ?? 0)}</b><small>simulated history counts as released</small></div>
+      <div class="tile"><span>Waiting for the next care update</span><b>${rm(mny.waiting_for_care_update_rm ?? 0)}</b><small>earned, not yet released</small></div></div>
+    ${careFeed(d.care_updates ?? [])}</section>
   ${sim ? `<section class="card"><h2>Check on the simulated history</h2>
     <p>Because we know which simulated accounts were cheating, we can measure the system directly:</p>
     <div class="tiles">
@@ -276,7 +281,9 @@ async function shelters() {
 async function shelter(p: URLSearchParams) {
   const d = await api<any>(`shelter?id=${encodeURIComponent(p.get("id") ?? "")}`);
   return `<a class="back" href="#/shelters">← Shelters</a><h1>${esc(d.shelter.name)}</h1><p class="muted">${esc(d.shelter.blurb)}</p>
-  <div class="tiles"><div class="tile"><span>Received from verified kindness</span><b>${rm(d.total_rm)}</b><small>from ${d.people} people</small></div></div>
+  <div class="tiles"><div class="tile"><span>Earned from verified kindness</span><b>${rm(d.total_rm)}</b><small>from ${d.people} people</small></div>
+    <div class="tile"><span>Waiting for a care update</span><b>${rm(d.money?.waiting_rm ?? 0)}</b><small>${rm(d.money?.released_rm ?? 0)} released so far</small></div></div>
+  <h2>Care updates</h2>${careFeed(d.care ?? [])}
   <h2>Pet moments from supporters</h2>
   <div class="feed">${d.feed.map((m: any) => `<figure><img src="${m.thumb}" alt="Pet photo by ${esc(m.nickname)}"><figcaption>${esc(m.caption || "")}<span>${esc(m.nickname)}</span></figcaption></figure>`).join("") || `<p class="muted">No pet moments yet.</p>`}</div>`;
 }
@@ -295,7 +302,7 @@ async function review() {
   <div class="card row"><div><b>Settle days</b><div class="muted small">Runs automatically every night. Each day is settled 48 hours after it ends.</div></div>
     <div><button class="btn small" id="settle">Settle due days</button>${S.demo_mode ? ` <button class="btn ghost small" id="settle-now">Demo: settle up to today</button>` : ""}</div></div>
   <p id="settle-result" class="muted"></p>
-  <p><a href="#/qr">Print today's shelter codes →</a></p>
+  <p><a href="#/qr">Print today's shelter codes →</a> · <a href="#/care">Shelter care updates →</a></p>
   ${d.items.map((it: any) => `<section class="card day">
     <header><h3>${esc(it.nickname)} · ${esc(fmtDate(it.date))}</h3><span class="badge ${STATUS[it.status]?.[0]}">${STATUS[it.status]?.[1]}</span><b>${rm(it.amount_rm)}</b></header>
     <p class="small">Model score ${(it.score * 100).toFixed(1)}% (held from ${(d.thresholds.hold * 100).toFixed(1)}%, rejected from ${(d.thresholds.reject * 100).toFixed(0)}%) · ${esc(it.actions.join(", "))}${it.simulated ? ` · <span class="badge waiting">simulated: ${esc(it.simulated.replace("_", " "))}</span>` : ""}</p>
@@ -304,6 +311,39 @@ async function review() {
     <form class="decide" data-acct="${esc(it.account_id)}" data-day="${it.day}"><input name="note" maxlength="500" placeholder="Note to the person (optional)">
       <button class="btn small" name="ok" value="1">Approve and pay</button><button class="btn ghost small" name="ok" value="0">Don't pay</button></form>
   </section>`).join("") || `<div class="card center">Nothing waiting for review.</div>`}`, false);
+}
+
+const CARE_STATUS: Record<string, [string, string]> = {
+  released: ["good", "Released"], approved: ["good", "Approved by a person"], review: ["warn", "Waiting for a person"], declined: ["bad", "Declined"],
+};
+function careFeed(items: any[]) {
+  return items.length ? `<div class="feed">${items.map((u: any) => `<figure><img src="${u.thumb}" alt="Care update photo of ${esc(u.pet)}">
+    <figcaption>${esc(u.pet)} · ${esc(u.shelter)}<span class="badge ${CARE_STATUS[u.status]?.[0] ?? "waiting"}">${CARE_STATUS[u.status]?.[1] ?? esc(u.status)}</span>
+    ${u.released_rm ? `<span>${rm(u.released_rm)} released</span>` : ""}</figcaption></figure>`).join("")}</div>`
+    : `<p class="muted">No care updates yet.</p>`;
+}
+
+async function care() {
+  if (!adminKey()) { location.hash = "#/review"; return; }
+  const d = await api<any>("admin/care", undefined, { "x-admin-key": adminKey() });
+  const ready = await petCheckAvailable();
+  return page("Shelter care updates", `
+  <p class="muted">A shelter posts a new photo of a funded pet to release the money it has earned. In the demo, shelter staff use the reviewer key.</p>
+  ${ready ? "" : `<p class="warn">The cat-and-dog check model isn't installed on this demo, so care photos will wait for a person.</p>`}
+  <div class="card"><form id="f-care">
+    <label>Pet<select name="pet_id">${d.pets.map((p: any) => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.shelter)}</option>`).join("")}</select></label>
+    <label class="file"><input type="file" id="care-photo" accept="image/*"><span>📷 Choose or take a photo of the pet</span></label>
+    <div id="care-preview"></div><ul id="care-checks" class="checks"></ul>
+    <label>Caption (optional)<input name="caption" maxlength="140" placeholder="Belang after his vaccination"></label>
+    <button class="btn" disabled>Post care update</button><p class="err" role="alert"></p><p id="care-result" class="muted"></p></form></div>
+  <h2>Waiting for a person</h2>
+  ${d.waiting.map((u: any) => `<section class="card day"><header><h3>${esc(u.pet)} · ${esc(u.shelter)}</h3><span class="badge warn">${esc(u.reason)}</span></header>
+    <img class="preview" src="${u.thumb}" alt="Care update photo of ${esc(u.pet)}">
+    <p class="small">${u.same_pet_dist === null ? "No earlier care photo of this pet" : `Distance to this pet's earlier photos ${u.same_pet_dist.toFixed(2)}`}${u.copy_dist === null ? "" : ` · to the closest earlier photo ${u.copy_dist.toFixed(2)}`}</p>
+    <form class="care-decide" data-id="${esc(u.id)}"><input name="note" maxlength="500" placeholder="Note (optional)">
+      <button class="btn small" name="ok" value="1">Approve and release</button><button class="btn ghost small" name="ok" value="0">Decline</button></form></section>`).join("")
+    || `<div class="card center">Nothing waiting.</div>`}
+  <h2>Recent care updates</h2>${careFeed(d.recent)}`, false);
 }
 
 async function qr() {
@@ -433,6 +473,45 @@ function wire(path: string) {
     navigator.clipboard.writeText(location.origin + b.dataset.copy); b.textContent = "Copied";
   }));
   app.querySelector("#logout")?.addEventListener("click", async () => { await api("auth/logout", {}); location.hash = "#/"; render(); });
+
+  // shelter care updates
+  const carePhoto = app.querySelector<HTMLInputElement>("#care-photo"), careForm = app.querySelector<HTMLFormElement>("#f-care");
+  let carePending: { photo_embed: string | null; photo_embed_mirror: string | null; pet_prob: number | null; thumb: string } | null = null;
+  carePhoto?.addEventListener("change", async () => {
+    const file = carePhoto.files?.[0];
+    if (!file || !careForm) return;
+    const checks = app.querySelector("#care-checks")!;
+    const line = (ok: boolean | null, text: string) => `<li class="${ok === null ? "" : ok ? "ok" : "no"}">${ok === null ? "…" : ok ? "✓" : "✕"} ${text}</li>`;
+    checks.innerHTML = line(null, "Checking the photo…");
+    try {
+      const img = await loadImage(file);
+      const thumb = thumbnail(img);
+      app.querySelector("#care-preview")!.innerHTML = `<img class="preview" src="${thumb}" alt="Care update photo">`;
+      const plain = plainPhoto(img);
+      const [pc, pass] = await Promise.all([plain ? Promise.resolve({ prob: 0, embed: null, embed_mirror: null }) : petCheck(img), petThreshold()]);
+      carePending = { photo_embed: pc.embed, photo_embed_mirror: pc.embed_mirror, pet_prob: pc.prob, thumb };
+      checks.innerHTML = [pc.prob === null || pass === null ? line(false, "Cat-and-dog check not available; a person will check this photo")
+        : line(pc.prob >= pass, pc.prob >= pass ? "Looks like a cat or dog" : "This doesn't look like a cat or dog"),
+        line(null, "We'll check it's a new photo of the same pet")].join("");
+      careForm.querySelector("button")!.disabled = false;
+    } catch (e) { checks.innerHTML = line(false, `Couldn't read this photo (${esc((e as Error).message)})`); }
+  });
+  careForm?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (!carePending) return;
+    const fd = new FormData(careForm);
+    try {
+      const r = await api<any>("admin/care", { ...carePending, pet_id: fd.get("pet_id"), caption: fd.get("caption") }, { "x-admin-key": adminKey() });
+      app.querySelector("#care-result")!.textContent = r.status === "released" ? `Released ${rm(r.released_rm)} to the shelter. ${r.reason}.` : `Sent to a person: ${r.reason}.`;
+      setTimeout(render, 1500);
+    } catch (e) { err(careForm, e); }
+  });
+  app.querySelectorAll<HTMLFormElement>("form.care-decide").forEach((f) => f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const ok = ((ev as SubmitEvent).submitter as HTMLButtonElement)?.value === "1";
+    await api("admin/care-review", { id: f.dataset.id, approve: ok, note: new FormData(f).get("note") }, { "x-admin-key": adminKey() });
+    f.closest("section")!.remove();
+  }));
 
   // reviewer
   app.querySelector<HTMLFormElement>("#f-admin")?.addEventListener("submit", (ev) => {

@@ -18,6 +18,7 @@ import { petBoost, waitedLong } from "./petboost.js";
 import { SIGNAL_TEXT } from "./engine/scorer.js";
 import { decodeEmbed } from "../shared/photomatch.js";
 import { portraitSvg } from "../shared/portrait.js";
+import { careUpdates, postCareUpdate, reviewCareUpdate, shelterMoney } from "./care.js";
 
 const MAX_ACTIONS_PER_DAY = 30;
 const round2 = (x: number) => Math.round(x * 100) / 100;
@@ -303,8 +304,10 @@ const routes: Record<string, Handler> = {
     const total = Number((await one<any>(`select coalesce(sum(amount_rm),0) s from ledger where challenge_id=$1 and shelter_id=$2`, [c.id, id]))!.s);
     const byDay = await q<any>(`select day, sum(amount_rm) s from ledger where challenge_id=$1 and shelter_id=$2 group by day order by day`, [c.id, id]);
     const people = Number((await one<any>(`select count(distinct account_id) n from ledger where challenge_id=$1 and shelter_id=$2`, [c.id, id]))!.n);
-    sendJson(res, 200, { shelter: sh, total_rm: round2(total), people,
-      by_day: byDay.map((r) => ({ date: dayDate(c, Number(r.day)), rm: round2(Number(r.s)) })), feed: await moments(c, id!) });
+    const money = (await shelterMoney(c, id!)).get(id!) ?? { earned_rm: 0, released_rm: 0, waiting_rm: 0 };
+    sendJson(res, 200, { shelter: sh, total_rm: round2(total), people, money,
+      by_day: byDay.map((r) => ({ date: dayDate(c, Number(r.day)), rm: round2(Number(r.s)) })), feed: await moments(c, id!),
+      care: (await careUpdates(c, { shelterId: id!, limit: 12 })).filter((u) => u.status !== "declined") });
   },
 
   "GET feed": async (_req, res) => sendJson(res, 200, { moments: await moments(await getChallenge()) }),
@@ -373,6 +376,27 @@ const routes: Record<string, Handler> = {
     sendJson(res, 200, { date, shelters: shelters.map((s) => ({ id: s.id, name: s.name, path: `/#/visit?s=${s.id}&t=${visitToken(s, date)}` })) });
   },
 
+  "GET admin/care": async (req, res) => {
+    requireAdmin(req);
+    const c = await getChallenge();
+    const pets = await q<any>(`select p.id, p.name, p.species, p.shelter_id, sh.name as shelter from pets p join shelters sh on sh.id = p.shelter_id order by sh.name, p.name`);
+    sendJson(res, 200, { pets, waiting: await careUpdates(c, { status: "review", limit: 50 }), recent: await careUpdates(c, { limit: 12 }) });
+  },
+
+  "POST admin/care": async (req, res) => {
+    // In the demo a shelter's staff use the reviewer key; a real deployment gives each shelter its own sign-in.
+    requireAdmin(req);
+    const b = await readJson(req);
+    sendJson(res, 200, await postCareUpdate(await getChallenge(), b));
+  },
+
+  "POST admin/care-review": async (req, res) => {
+    requireAdmin(req);
+    const b = await readJson(req);
+    const released_rm = await reviewCareUpdate(await getChallenge(), String(b.id ?? ""), !!b.approve, String(b.note ?? ""));
+    sendJson(res, 200, { ok: true, released_rm });
+  },
+
   "GET cron/settle": async (req, res) => {
     const want = process.env.CRON_SECRET;
     if (!want || req.headers.authorization !== `Bearer ${want}`) throw new HttpError(401, "Unauthorised");
@@ -425,16 +449,21 @@ async function sponsorDashboard() {
   const cheatSets = seedSets.filter((s) => s.seed_label && s.seed_label !== "honest");
   const honestSets = seedSets.filter((s) => s.seed_label === "honest");
   const amt = (xs: any[], st: string[]) => xs.filter((s) => st.includes(s.status)).reduce((x, s) => x + Number(s.amount_rm), 0);
+  const care = await shelterMoney(c);
+  const careTotal = [...care.values()].reduce((x, r) => ({ released: x.released + r.released_rm, waiting: x.waiting + r.waiting_rm }), { released: 0, waiting: 0 });
   const m = getModel();
   const v = m.validation ?? {};
   const final = v["4. Boosted trees + graph + extreme signals"] ?? Object.values(v).pop() ?? {};
   return {
     challenge: { ...c, day: dayIndex(c) },
     money: { budget_rm: c.budget_rm, paid_rm: round2(paid), pending_rm: round2(pending), in_review_rm: round2(sum(["held", "appealed"])),
-      stopped_by_model_rm: round2(sum(["rejected", "denied"])), not_paid_by_rules_rm: round2(attempted - ruleAllowed) },
+      stopped_by_model_rm: round2(sum(["rejected", "denied"])), not_paid_by_rules_rm: round2(attempted - ruleAllowed),
+      released_after_care_rm: round2(careTotal.released), waiting_for_care_update_rm: round2(careTotal.waiting) },
+    care_updates: (await careUpdates(c, { limit: 8 })).filter((u) => u.status !== "declined"),
     verified_actions: verified,
     people: new Set(L.ruled.map((a) => a.account_id)).size,
-    shelters: ledger.map((r) => ({ id: r.shelter_id, name: r.name, rm: round2(Number(r.s)), people: Number(r.n) })),
+    shelters: ledger.map((r) => ({ id: r.shelter_id, name: r.name, rm: round2(Number(r.s)), people: Number(r.n),
+      waiting_rm: care.get(r.shelter_id)?.waiting_rm ?? 0 })),
     by_day: [...days].sort((a, b) => a[0] - b[0]).map(([d, x]) => ({ date: dayDate(c, d), paid: round2(x.paid), stopped: round2(x.stopped), review: round2(x.review) })),
     simulated: seedSets.length ? {
       cheat_rm: round2(amt(cheatSets, ["paid", "approved", "held", "appealed", "rejected", "denied"])),

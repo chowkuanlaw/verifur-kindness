@@ -115,4 +115,31 @@ create table if not exists ledger (
   kind text not null                 -- verified_payout
 );
 create index if not exists ledger_chal on ledger(challenge_id);
+
+-- Staged release: money a shelter has earned (ledger) is released when the shelter posts a care-update photo of a
+-- funded pet that passes the checks in shared/carecheck.ts, or that a person approves.
+create table if not exists care_updates (
+  id text primary key,
+  challenge_id text not null references challenges(id),
+  shelter_id text not null references shelters(id),
+  pet_id text not null references pets(id),
+  ts timestamptz not null default now(),
+  photo_embed text, photo_embed_mirror text, pet_prob double precision,
+  thumb text, caption text,
+  copy_dist double precision, same_pet_dist double precision,
+  status text not null,              -- released / review / approved / declined
+  reason text not null,
+  reviewer_note text, reviewed_at timestamptz
+);
+create index if not exists care_shelter on care_updates(challenge_id, shelter_id, ts);
+
+create table if not exists releases (
+  id text primary key,
+  challenge_id text not null references challenges(id),
+  shelter_id text not null references shelters(id),
+  care_update_id text references care_updates(id),
+  ts timestamptz not null default now(),
+  amount_rm numeric not null
+);
+create index if not exists releases_chal on releases(challenge_id, shelter_id);
 `;
