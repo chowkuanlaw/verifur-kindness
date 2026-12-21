@@ -64,6 +64,16 @@ ATTACKS = {
         n_rings=3, accounts_per_ring=10, opens_per_share=(2, 4), open_delay_median_h=1.0),
 }
 
+# Added in v6: a cheater who copies honest volumes, so a model that leans on "actions per active day" cannot see it.
+MIMIC = dict(
+    description="One person running 3 sock-puppet accounts at honest volumes: each puppet on its own phone and SIM, "
+                "1-3 actions on an active day like an honest user, real pet photos, human quiz times. The puppets "
+                "open each other's links from their own phones, plus the odd real friend. The puppets are worked in "
+                "one sitting, answer the daily quiz the same way and sometimes reuse each other's pet photos.",
+    n_people=40, puppets_per_person=3, open_delay_median_h=2.0, photo_reuse_rate=0.25, friend_opens_per_share=0.7)
+QUIZ_QUESTIONS = 5          # the daily myth quiz has 5 questions, the same for everyone that day
+QUIZ_P_WRONG = 0.25         # chance an honest person gets any one question wrong
+
 
 @dataclass
 class SimConfig:
@@ -118,6 +128,7 @@ class _World:
     def __init__(self, cfg: SimConfig):
         self.cfg = cfg
         self.rng = np.random.default_rng(cfg.seed)
+        self.qrng = np.random.default_rng(cfg.seed + 7)    # quiz answers (v6): separate stream, v5 world unchanged
         self.t0 = pd.Timestamp(cfg.start)
         self.accounts, self.actions, self.opens = [], [], []
         self.devices, self.networks = {}, {}
@@ -151,7 +162,7 @@ class _World:
         row = {"action_id": aid, "account_id": acct, "ts": t, "action_type": atype, "device_id": dev,
                "net_id": net, "is_fraud": int(fraud), "photo_hash": np.nan, "photo_age_h": np.nan,
                "exif_missing": np.nan, "pet_prob": np.nan, "quiz_mean_ms": np.nan, "quiz_sd_ms": np.nan,
-               "qr_ok": np.nan, "distance_km": np.nan}
+               "qr_ok": np.nan, "distance_km": np.nan, "quiz_wrong_mask": np.nan}
         row.update(payload)
         self.actions.append(row)
         return aid
@@ -173,12 +184,17 @@ class _World:
             h ^= (1 << int(b))
         return h
 
-    def quiz(self, rng, lo=None, hi=None, human=True):
+    def quiz_mask(self):
+        """Which of the day's questions this person got wrong, as a bitmask (one person answers the same way)."""
+        return int(sum(1 << q for q in range(QUIZ_QUESTIONS) if self.qrng.random() < QUIZ_P_WRONG))
+
+    def quiz(self, rng, lo=None, hi=None, human=True, mask=None):
         if human:
             ms = rng.lognormal(np.log(5500), 0.45, 5)
         else:
             ms = rng.uniform(lo, hi, 5)
-        return dict(quiz_mean_ms=float(ms.mean()), quiz_sd_ms=float(ms.std()))
+        return dict(quiz_mean_ms=float(ms.mean()), quiz_sd_ms=float(ms.std()),
+                    quiz_wrong_mask=self.quiz_mask() if mask is None else int(mask))
 
 
 def _hour_sampler(employment: str, rng, night_shift=False):
@@ -450,6 +466,7 @@ def _slow_cheater(w, P, personas):
         puppets = [w.add_account(p, "slow_cheater", f"slow{g}") for _ in range(A["puppets_per_person"])]
         hour = _hour_sampler(p.get("employment_status"), rng)
         for day in range(int(rng.integers(0, 10)), w.cfg.days):
+            day_mask = w.quiz_mask()     # same person, same answers on every puppet that day
             for a in puppets:
                 if rng.random() > 0.45:
                     continue
@@ -463,7 +480,7 @@ def _slow_cheater(w, P, personas):
                         delay = min(float(rng.lognormal(np.log(A["open_delay_median_h"]), 0.8)), 48)
                         w.add_open(sid, t + pd.Timedelta(hours=delay), od, on)
                 else:
-                    w.add_action(a, t, "myth_quiz", dev, net, True, **w.quiz(rng))
+                    w.add_action(a, t, "myth_quiz", dev, net, True, **w.quiz(rng, mask=day_mask))
 
 
 def _ring(w, P, personas):
@@ -492,8 +509,68 @@ def _ring(w, P, personas):
                     w.add_action(a, t, "myth_quiz", dev, net, True, **w.quiz(rng))
 
 
+def _mimic(w, A, personas):
+    """v6 attack. Uses its own random stream, so adding it leaves every other account in the world unchanged."""
+    rng = np.random.default_rng(w.cfg.seed + 11)
+    for g in range(A["n_people"]):
+        p = personas.iloc[int(rng.integers(len(personas)))].to_dict()
+        state = p.get("state") if p.get("state") in STATES else rng.choice(STATES)
+        home = w.network("residential", state)
+        hour = _hour_sampler(p.get("employment_status"), rng)
+        friends = [(w.device(rng.choice(["android", "ios"], p=[.78, .22])), w.network(rng.choice(["residential", "mobile"]), state))
+                   for _ in range(int(rng.integers(4, 12)))]
+        start = int(rng.integers(0, 10))
+        puppets = []
+        for _ in range(A["puppets_per_person"]):
+            savvy = rng.choice([0.25, 0.55, 0.9])
+            puppets.append(dict(
+                acct=w.add_account(personas.iloc[int(rng.integers(len(personas)))].to_dict(), "mimic", f"mimic{g}"),
+                phone=w.device("ios" if rng.random() < 0.22 else "android"), mobile=w.network("mobile", state),
+                p_active=float(np.clip(rng.beta(2, 5) * (0.6 + 0.8 * savvy) * 1.2, 0.08, 0.6)),
+                join=start + int(rng.integers(0, 3)), photos=[]))
+        for day in range(start, w.cfg.days):
+            weekend = (w.t0 + pd.Timedelta(days=day)).dayofweek >= 5
+            on = [pp for pp in puppets if day >= pp["join"] and rng.random() < pp["p_active"] * (1.15 if weekend else 1.0)]
+            if not on:
+                continue
+            h0, day_mask = hour(), w.quiz_mask()          # one sitting, one set of quiz answers
+            for k, pp in enumerate(on):
+                did_quiz = did_photo = False
+                hh = h0 + k * float(rng.uniform(5, 15)) / 60
+                for _ in range(int(rng.integers(1, 4))):  # honest volume: 1-3 actions on an active day
+                    hh += float(rng.uniform(1, 10)) / 60
+                    t = w.ts(day, min(hh, 23.99))
+                    net = home if rng.random() < 0.6 else pp["mobile"]
+                    r = rng.random()
+                    if r < 0.30 and not did_photo:
+                        did_photo = True
+                        others = [ph for q in puppets if q is not pp for ph in q["photos"]]
+                        if others and rng.random() < A["photo_reuse_rate"]:     # crop of another puppet's photo
+                            h = w.flip_bits(others[int(rng.integers(len(others)))], int(rng.integers(0, 4)), rng)
+                            ph = dict(photo_hash=h, photo_age_h=float(rng.lognormal(np.log(0.5), 1.0)), exif_missing=0,
+                                      pet_prob=float(rng.beta(20, 1.5)))
+                        else:
+                            ph = w.photo(rng)
+                            pp["photos"].append(ph["photo_hash"])
+                        w.add_action(pp["acct"], t, "pet_moment", pp["phone"], net, True, **ph)
+                    elif r < 0.72:
+                        sid = w.add_action(pp["acct"], t, "share_pet", pp["phone"], net, True)
+                        mates = [q for q in puppets if q is not pp]
+                        for q in rng.choice(len(mates), int(rng.integers(1, len(mates) + 1)), replace=False):
+                            q = mates[int(q)]
+                            delay = min(float(rng.lognormal(np.log(A["open_delay_median_h"]), 1.0)), 48)
+                            w.add_open(sid, t + pd.Timedelta(hours=delay), q["phone"], home if rng.random() < 0.6 else q["mobile"])
+                        for _ in range(int(rng.poisson(A["friend_opens_per_share"]))):
+                            fd, fn = friends[int(rng.integers(len(friends)))]
+                            w.add_open(sid, t + pd.Timedelta(hours=min(float(rng.lognormal(np.log(2.0), 1.2)), 72)), fd, fn)
+                    elif not did_quiz:
+                        did_quiz = True
+                        w.add_action(pp["acct"], t, "myth_quiz", pp["phone"], net, True, **w.quiz(rng, mask=day_mask))
+
+
 ATTACK_FUNCS = {"scripted_bot": _scripted_bot, "click_farm": _click_farm, "self_click": _self_click,
-                "recycled_photo": _recycled_photo, "slow_cheater": _slow_cheater, "ring": _ring}
+                "recycled_photo": _recycled_photo, "slow_cheater": _slow_cheater, "ring": _ring,
+                "mimic": _mimic}
 
 
 def simulate(personas: pd.DataFrame, cfg: SimConfig | None = None) -> dict[str, pd.DataFrame]:

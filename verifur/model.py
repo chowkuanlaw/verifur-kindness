@@ -109,6 +109,10 @@ SIGNALS_HIGH = ["night_frac", "frac_net_datacenter", "frac_dev_emulator", "max_a
 SIGNALS_LOW = ["gap_cv_mean", "opener_diversity", "quiz_mean_log_ms", "quiz_cv", "mean_log_open_delay_s"]
 
 
+# v6 volume-free signals (only used when v6=True, so the v5 extreme layer is unchanged)
+SIGNALS_HIGH_V6 = ["partner_cosession_frac", "quiz_twin_rate", "top_opener_share"]
+SIGNALS_LOW_V6 = ["gap_cv_all"]
+
 _CMP = {"above": np.greater, "at_or_above": np.greater_equal,
         "below": np.less, "at_or_below": np.less_equal}
 
@@ -117,7 +121,7 @@ _CMP = {"above": np.greater, "at_or_above": np.greater_equal,
 BOUNDED_0_1 = {"night_frac", "frac_net_datacenter", "frac_dev_emulator", "frac_open_fast", "frac_open_same_net",
                "frac_open_datacenter", "frac_open_desktop", "photo_near_dup_rate", "photo_exif_missing_rate",
                "frac_rule_failed", "frac_open_by_user_device", "reciprocity", "reciprocity_strangers",
-               "circle_closure", "opener_diversity"}
+               "circle_closure", "opener_diversity", "partner_cosession_frac", "quiz_twin_rate", "top_opener_share"}
 
 
 def _one_limit(x: np.ndarray, high: bool, q: float, max_tie_rate: float, bounded: bool = False):
@@ -143,15 +147,15 @@ def _one_limit(x: np.ndarray, high: bool, q: float, max_tie_rate: float, bounded
     return ("off", v)
 
 
-def signal_limits(F_honest: pd.DataFrame, q=0.995, max_tie_rate=0.01) -> dict:
+def signal_limits(F_honest: pd.DataFrame, q=0.995, max_tie_rate=0.01, v6=False) -> dict:
     """Per-signal limits: the level only about 0.5% of honest account-days go beyond.
 
     Each value is (rule, limit) with rule one of above / at_or_above / below / at_or_below / off.
     """
     def one(f, high):
         return _one_limit(F_honest[f].to_numpy(dtype=float), high, q, max_tie_rate, f in BOUNDED_0_1)
-    lim = {f: one(f, True) for f in SIGNALS_HIGH}
-    lim.update({f: one(f, False) for f in SIGNALS_LOW})
+    lim = {f: one(f, True) for f in SIGNALS_HIGH + (SIGNALS_HIGH_V6 if v6 else [])}
+    lim.update({f: one(f, False) for f in SIGNALS_LOW + (SIGNALS_LOW_V6 if v6 else [])})
     return lim
 
 

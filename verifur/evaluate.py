@@ -55,6 +55,10 @@ PLAIN = {   # plain words for the features that show up as reasons
     "quiz_mean_log_ms": "answers quiz questions very fast",
     "quiz_cv": "unnaturally even quiz answer times",
     "mean_log_open_delay_s": "links opened very soon after sharing",
+    "partner_cosession_frac": "acts within minutes of the accounts it swaps link opens with",
+    "quiz_twin_rate": "gives the same quiz answers as a link partner on the same day",
+    "top_opener_share": "two devices make most of the opens of its links",
+    "gap_cv_all": "machine-regular gaps between actions",
 }
 
 
@@ -94,7 +98,7 @@ def fit_and_decide(Ftr: pd.DataFrame, Fte: pd.DataFrame, system):
         s_tr[inner == k] = m.predict_proba(Ftr.loc[inner == k, feats])[:, 1]
     th, tr = thresholds(Ftr, s_tr)
     s_te = mk().fit(Ftr[feats], Ftr.is_fraud).predict_proba(Fte[feats])[:, 1]
-    ext = count_extreme(Fte, signal_limits(Ftr[honest_tr])) if use_extreme else np.zeros(n, int)
+    ext = count_extreme(Fte, signal_limits(Ftr[honest_tr], v6=(use_extreme == "v6"))) if use_extreme else np.zeros(n, int)
     hold, reject = decide(s_te, ext, th, tr)
     return s_te, hold, reject
 

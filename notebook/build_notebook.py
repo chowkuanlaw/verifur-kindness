@@ -32,13 +32,17 @@ This notebook builds and validates the fraud layer: the part that decides which 
 | 12 | **Operating cost per 1,000 active users** |
 | 13 | **Money raised per 1,000 sign-ups against running cost**, with every assumption stated |
 | 14 | Summary and limits |
+| 15 | **v6: new-account probation**: holding part of a new account's first three days of money until day 4, on the same locked holdout |
+| 16 | **v6: the "mimic"**, a cheater who copies honest volumes, tested seen and never seen, with four features that do not count actions |
+| 17 | **v6: the most a quiet cheater can take** under the RM3 daily cap |
+| 18 | **v6: what to keep** |
 
-All data here is synthetic and labelled as such. Settings: CPU is enough; Internet **on** to load the personas from Hugging Face. Runtime about 15 minutes.
+All data here is synthetic and labelled as such. Settings: CPU is enough; Internet **on** to load the personas from Hugging Face. Runtime about 25 minutes.
 """)
 
 md("## 0. The `verifur` package\nThe same code runs in the GitHub repo and here. These cells write it to disk so the notebook runs end to end.")
 code("import os\nos.makedirs('verifur', exist_ok=True)\nopen('verifur/__init__.py', 'w').close()")
-for name in ["simulator.py", "features.py", "model.py", "evaluate.py"]:
+for name in ["simulator.py", "features.py", "model.py", "evaluate.py", "policy.py"]:
     code(f"%%writefile verifur/{name}\n" + (ROOT / "verifur" / name).read_text())
 
 code(r"""
@@ -51,6 +55,7 @@ from verifur.simulator import *
 from verifur.features import *
 from verifur.model import *
 from verifur.evaluate import *
+from verifur.policy import *
 SMOKE_TEST = os.environ.get("VERIFUR_SMOKE_TEST", "0") == "1"
 N_HONEST = 1200 if SMOKE_TEST else 3000
 """)
@@ -566,8 +571,13 @@ json.dump(headline, open("verifur_headline.json", "w"), indent=1, default=float)
 print("wrote verifur_headline.json")
 """)
 md(r"""
-**Limits.** The cheating here is simulated from documented recipes, so scores on *seen* attacks are optimistic; the locked holdout, the later-week test and the unseen-attack test are the numbers to trust, and a real red-team test is the next step. Office teams are the honest group most like a ring. The closed-circle signal assumes a ring cannot get outsiders to open its links; a ring that pays outsiders to open, or that spreads over months, would weaken it. The model relies heavily on action volume, so cheaters who stay at honest volumes are the main open risk. The cost of mistakes and the money per 1,000 sign-ups rest on stated assumptions (reviewer pay and time, appeal rates, how active real sign-ups are, the share of cheating accounts) that a pilot must replace with measurements. Photo checks (cat-or-dog model, duplicate hash) are validated in the separate [pet-check notebook](https://www.kaggle.com/code/chowkuanlaw/verifur-petcheck). Cost figures use list prices; real traffic will differ.
+**Limits.** The cheating here is simulated from documented recipes, so scores on *seen* attacks are optimistic; the locked holdout, the later-week test and the unseen-attack test are the numbers to trust, and a real red-team test is the next step. Office teams are the honest group most like a ring. The closed-circle signal assumes a ring cannot get outsiders to open its links; a ring that pays outsiders to open, or that spreads over months, would weaken it. The model leans on action volume; section 16 tests a cheater who stays at honest volumes. The cost of mistakes and the money per 1,000 sign-ups rest on stated assumptions (reviewer pay and time, appeal rates, how active real sign-ups are, the share of cheating accounts) that a pilot must replace with measurements. Photo checks (cat-or-dog model, duplicate hash) are validated in the separate [pet-check notebook](https://www.kaggle.com/code/chowkuanlaw/verifur-petcheck). Cost figures use list prices; real traffic will differ.
 """)
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from v6_sections import add_v6_sections
+add_v6_sections(md, code)
 
 nb["cells"] = C
 nb["metadata"] = {"kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"},

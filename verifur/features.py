@@ -87,6 +87,11 @@ FEATURES_RING = ["stranger_partners", "circle_closure", "partner_repeat_days", "
 CLOSED_CIRCLE_MIN_USER_OPENS = 0.95   # rings cannot get outsiders to open their links
 FEATURES_GRAPH = FEATURES_GRAPH + FEATURES_RING
 FEATURES = FEATURES_BASE + FEATURES_GRAPH
+# v6: features that do not count actions, aimed at cheaters who copy honest volumes (the "mimic").
+# They are computed alongside the others but only the v6 model uses them, so v5 results are unchanged.
+FEATURES_NOVOLUME = ["partner_cosession_frac", "quiz_twin_rate", "top_opener_share", "gap_cv_all"]
+FEATURES_V6 = FEATURES + FEATURES_NOVOLUME
+COSESSION_MIN = 15          # two accounts acting within 15 minutes of each other count as "in one sitting"
 
 
 def _entropy(counts):
@@ -130,6 +135,15 @@ def account_day_features(sim: dict, acts: pd.DataFrame) -> pd.DataFrame:
         key = (x, y) if x < y else (y, x)
         if k < pair_known.get(key, 1 << 30):
             pair_known[key] = int(k)
+    # v6: link partners (anyone who opened my links or whose links I opened), with the day each pair became known
+    partners_of = {}
+    for (x, y), k in pair_known.items():
+        partners_of.setdefault(x, []).append((y, k)); partners_of.setdefault(y, []).append((x, k))
+    ts_ns = {acc: g.ts.sort_values().to_numpy().astype("datetime64[ns]").astype(np.int64) for acc, g in a.groupby("account_id")}
+    day_of = {acc: np.sort(g.day.to_numpy()) for acc, g in a.groupby("account_id")}   # same order as ts (days follow ts)
+    qz_all = a[(a.action_type == "myth_quiz") & a.quiz_wrong_mask.notna()] if "quiz_wrong_mask" in a.columns else a.iloc[0:0]
+    quiz_masks = {acc: set(zip(g.day, g.quiz_wrong_mask.astype(int))) for acc, g in qz_all.groupby("account_id")}
+    win_ns = COSESSION_MIN * 60 * 1_000_000_000
     empty_o = o.iloc[0:0]
     o_by_sharer = dict(tuple(o.groupby("account_id")))
     o_by_opener = dict(tuple(o[o.opener_acct.notna() & (o.opener_acct != o.account_id)].groupby("opener_acct")))
@@ -169,6 +183,33 @@ def account_day_features(sim: dict, acts: pd.DataFrame) -> pd.DataFrame:
             else:
                 closure = 0.0
             repeat = int(ho[ho.opener_acct.isin(mutual_strangers)].groupby("opener_acct").day.nunique().max()) if n_ms else 0
+            # ---- v6 volume-free features
+            partners = [b for b, k in partners_of.get(acct, []) if k <= d]
+            my_ts = ts_ns[acct][day_of[acct] <= d]
+            if partners and len(my_ts):
+                near = np.zeros(len(my_ts), dtype=bool)
+                for b in partners:
+                    tb = ts_ns[b][day_of[b] <= d]
+                    if not len(tb):
+                        continue
+                    i = np.searchsorted(tb, my_ts)
+                    lo = np.abs(my_ts - tb[np.clip(i - 1, 0, len(tb) - 1)]); hi = np.abs(tb[np.clip(i, 0, len(tb) - 1)] - my_ts)
+                    near |= np.minimum(lo, hi) <= win_ns
+                cosession = float(near.mean())
+            else:
+                cosession = 0.0
+            my_q = [(dd, m) for dd, m in quiz_masks.get(acct, ()) if dd <= d and m > 0]
+            if my_q:
+                pq = set().union(*[quiz_masks.get(b, set()) for b in partners]) if partners else set()
+                quiz_twin = float(np.mean([(dd, m) in pq for dd, m in my_q]))
+            else:
+                quiz_twin = np.nan
+            top_opener = float(ho.device_id.value_counts().head(2).sum() / len(ho)) if len(ho) >= 4 else np.nan
+            dg = []
+            for _, gd in h.groupby("day"):
+                if len(gd) >= 2:
+                    dg.extend(gd.ts.diff().dt.total_seconds().dropna().tolist())
+            gap_cv_all = float(np.std(dg) / max(np.mean(dg), 1)) if len(dg) >= 3 else np.nan
             rows.append({
                 "account_id": acct, "day": d,
                 "account_age_days": d - g.day.min() + 1, "active_days": act_days,
@@ -202,6 +243,8 @@ def account_day_features(sim: dict, acts: pd.DataFrame) -> pd.DataFrame:
                 "out_opens_per_active_day": len(out_h) / act_days,
                 "stranger_partners": n_ms, "circle_closure": closure, "partner_repeat_days": repeat,
                 "closed_circle_partners": n_ms if len(ho) and ho.by_user_device.mean() >= CLOSED_CIRCLE_MIN_USER_OPENS else 0,
+                "partner_cosession_frac": cosession, "quiz_twin_rate": quiz_twin,
+                "top_opener_share": top_opener, "gap_cv_all": gap_cv_all,
                 "day_rule_pay_rm": float(today.rule_pay_rm.sum()),
                 "day_fraud_pay_rm": float(today.loc[today.is_fraud == 1, "rule_pay_rm"].sum()),
                 "is_fraud": int(today.is_fraud.max()),
