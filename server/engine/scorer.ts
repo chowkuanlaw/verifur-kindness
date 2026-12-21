@@ -89,4 +89,5 @@ export const SIGNAL_TEXT: Record<string, string> = {
   quiz_mean_log_ms: "quiz answered faster than a person can read",
   quiz_cv: "quiz answers all taking exactly the same time",
   mean_log_open_delay_s: "links opened unusually soon after sharing",
+  photo_match_review: "a photo that looks like someone else's recent photo (a person checks it)",
 };

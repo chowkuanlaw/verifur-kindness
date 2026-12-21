@@ -14,6 +14,8 @@ export interface EngineAction {
   net_id: string;
   photo_hash?: string | null;     // 64-bit perceptual hash as 16 hex characters
   photo_hash_mirror?: string | null; // the same hash of the mirrored photo (live app only)
+  photo_embed?: string | null;     // image features, base64 int8 (see shared/photomatch.ts)
+  photo_embed_mirror?: string | null;
   photo_age_h?: number | null;
   exif_missing?: number | null;
   pet_prob?: number | null;

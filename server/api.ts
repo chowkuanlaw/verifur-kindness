@@ -16,6 +16,7 @@ import { PETCHECK_THRESHOLD } from "./engine/petcheck.js";
 import { NEAR_DUP_BITS, PHOTO_MAX_AGE_H, QUIZ_MIN_MEAN_MS, SHARE_MIN_OPENERS } from "./engine/rules.js";
 import { petBoost, waitedLong } from "./petboost.js";
 import { SIGNAL_TEXT } from "./engine/scorer.js";
+import { decodeEmbed } from "../shared/photomatch.js";
 import { portraitSvg } from "../shared/portrait.js";
 
 const MAX_ACTIONS_PER_DAY = 30;
@@ -210,6 +211,8 @@ const routes: Record<string, Handler> = {
     await guardRate(acct.id, c);
     if (!/^[0-9a-f]{16}$/.test(String(b.photo_hash ?? ""))) throw new HttpError(400, "Photo could not be read.");
     const mirror = /^[0-9a-f]{16}$/.test(String(b.photo_hash_mirror ?? "")) ? String(b.photo_hash_mirror) : null;
+    const embed = decodeEmbed(String(b.photo_embed ?? "")) ? String(b.photo_embed) : null;
+    const embedMirror = embed && decodeEmbed(String(b.photo_embed_mirror ?? "")) ? String(b.photo_embed_mirror) : null;
     const thumb = String(b.thumb ?? "");
     if (!thumb.startsWith("data:image/jpeg;base64,") || thumb.length > 120_000) throw new HttpError(400, "Photo preview is missing or too large.");
     let age: number | null = null;
@@ -222,7 +225,7 @@ const routes: Record<string, Handler> = {
     const pet_prob = typeof b.pet_prob === "number" && b.pet_prob >= 0 && b.pet_prob <= 1 ? b.pet_prob : null;
     const ctx = await context(req, b.hints ?? {});
     const id = await insertAction(c, acct, "pet_moment", ctx, {
-      photo_hash: b.photo_hash, photo_hash_mirror: mirror, photo_age_h: age, exif_missing: b.exif_time ? 0 : 1, pet_prob,
+      photo_hash: b.photo_hash, photo_hash_mirror: mirror, photo_embed: embed, photo_embed_mirror: embedMirror, photo_age_h: age, exif_missing: b.exif_time ? 0 : 1, pet_prob,
       thumb, caption: String(b.caption ?? "").slice(0, 140), shelter_id: acct.shelter_id,
     });
     sendJson(res, 200, { id }, ctx.headers);

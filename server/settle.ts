@@ -9,6 +9,7 @@ import { accountDayFeatures } from "./engine/features.js";
 import { decide, extremeSignals, parseModel, score, type FraudModel } from "./engine/scorer.js";
 import { DAILY_CAP_RM, DAY_MS, MYT_OFFSET_MS, type EngineData, type RuledAction } from "./engine/types.js";
 import { petBoost } from "./petboost.js";
+import { photoMatches } from "./engine/photomatch.js";
 import { MODEL_TEXT } from "./model/model.js";
 
 let model: FraudModel | null = null;
@@ -60,6 +61,7 @@ export async function loadChallenge(c: Challenge, maxAgeMs = 0): Promise<Loaded>
     actions: acts.map((a) => ({
       action_id: a.id, account_id: a.account_id, ts: mytMs(a.ts), action_type: a.action_type,
       device_id: a.device_id, net_id: a.net_id, photo_hash: a.photo_hash, photo_hash_mirror: a.photo_hash_mirror ?? null,
+      photo_embed: a.photo_embed ?? null, photo_embed_mirror: a.photo_embed_mirror ?? null,
       photo_age_h: num(a.photo_age_h),
       exif_missing: num(a.exif_missing), pet_prob: num(a.pet_prob), quiz_mean_ms: num(a.quiz_mean_ms),
       quiz_sd_ms: num(a.quiz_sd_ms), qr_ok: num(a.qr_ok), distance_km: num(a.distance_km),
@@ -100,12 +102,21 @@ export async function settle(c: Challenge, opts: { now?: number; demoNow?: boole
 
   const m = getModel();
   const rows = accountDayFeatures(L.data, L.ruled, due).sort((x, y) => x.day - y.day);
+  // Photo match: a paid pet moment that looks like another account's recent photo sends the day to review.
+  const toCheck = new Set(L.ruled.filter((a) => a.action_type === "pet_moment" && a.rule_pay_rm > 0 && due.has(`${a.account_id}|${a.day}`))
+    .map((a) => a.action_id));
+  const matched = photoMatches(L.data.actions.filter((a) => a.action_type === "pet_moment"), toCheck);
+  const matchedDays = new Set(L.ruled.filter((a) => matched.has(a.action_id)).map((a) => `${a.account_id}|${a.day}`));
   let remaining = c.budget_rm - Number((await one<any>(`select coalesce(sum(amount_rm), 0) as s from ledger where challenge_id = $1`, [c.id]))!.s);
   const setRows: unknown[][] = [], ledRows: unknown[][] = [];
   for (const r of rows) {
     const s = score(m, r.features);
     const sig = extremeSignals(m, r.features);
-    const decision = decide(m, s, sig.length);
+    let decision = decide(m, s, sig.length);
+    if (matchedDays.has(`${r.account_id}|${r.day}`)) {
+      sig.push("photo_match_review");
+      if (decision === "pay") decision = "hold";   // review, never reject on a photo match alone
+    }
     const amount = Math.round(r.day_rule_pay_rm * 100) / 100;
     // A day worth RM0 (nothing passed the basic checks) needs no payment and no review.
     const status = amount === 0 ? "none" : decision === "pay" ? "paid" : decision === "hold" ? "held" : "rejected";

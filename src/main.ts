@@ -1,7 +1,7 @@
 import "./style.css";
 import QRCode from "qrcode";
 import { api, ApiError, esc, fmtDate, rm } from "./api";
-import { dHash, exifTime, loadImage, petCheckAvailable, petProbability, petThreshold, plainPhoto, thumbnail } from "./photo";
+import { dHash, exifTime, loadImage, petCheck, petCheckAvailable, petThreshold, plainPhoto, thumbnail } from "./photo";
 import { dailyChart, wireTips } from "./chart";
 import { portraitSvg } from "../shared/portrait";
 
@@ -367,7 +367,8 @@ function wire(path: string) {
 
   // moment
   const photo = app.querySelector<HTMLInputElement>("#photo");
-  let pending: { photo_hash: string; photo_hash_mirror: string; exif_time: string | null; pet_prob: number | null; thumb: string } | null = null;
+  let pending: { photo_hash: string; photo_hash_mirror: string; photo_embed: string | null; photo_embed_mirror: string | null;
+                 exif_time: string | null; pet_prob: number | null; thumb: string } | null = null;
   photo?.addEventListener("change", async () => {
     const file = photo.files?.[0];
     if (!file) return;
@@ -380,8 +381,11 @@ function wire(path: string) {
       app.querySelector("#preview")!.innerHTML = `<img class="preview" src="${thumb}" alt="Your photo">`;
       // A blank, smooth or noise image is not a photo, so it counts as "not a cat or dog" (pet_prob 0).
       const plain = plainPhoto(img);
-      const [time, prob, pass] = await Promise.all([exifTime(file), plain ? Promise.resolve(0) : petProbability(img), petThreshold()]);
-      pending = { photo_hash: dHash(img), photo_hash_mirror: dHash(img, true), exif_time: time, pet_prob: prob, thumb };
+      const [time, pc, pass] = await Promise.all([exifTime(file),
+        plain ? Promise.resolve({ prob: 0, embed: null, embed_mirror: null }) : petCheck(img), petThreshold()]);
+      const prob = pc.prob;
+      pending = { photo_hash: dHash(img), photo_hash_mirror: dHash(img, true), photo_embed: pc.embed, photo_embed_mirror: pc.embed_mirror,
+                  exif_time: time, pet_prob: prob, thumb };
       const age = time ? (Date.now() - Date.parse(time.replace(/^(\d{4}):(\d{2}):(\d{2})/, "$1-$2-$3").replace(" ", "T") + "+08:00")) / 3_600_000 : null;
       checks.innerHTML = [
         plain === "blank" ? line(false, "This photo looks blank. Please share a photo of your cat or dog")

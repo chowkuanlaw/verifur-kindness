@@ -63,6 +63,8 @@ create table if not exists actions (
   is_fraud integer
 );
 alter table actions add column if not exists photo_hash_mirror text;
+alter table actions add column if not exists photo_embed text;
+alter table actions add column if not exists photo_embed_mirror text;
 create index if not exists actions_acct on actions(account_id, ts);
 create index if not exists actions_chal on actions(challenge_id, ts);
 

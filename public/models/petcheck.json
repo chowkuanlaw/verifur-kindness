@@ -35,5 +35,11 @@
   },
   "onnx_same_decision": 1
  },
- "smoke_test": false
+ "smoke_test": false,
+ "embed": {
+  "output": "embed",
+  "dims": 1024,
+  "note": "pre-logits image features for the photo-match review"
+ },
+ "version": "v3e"
 }
