@@ -5,9 +5,11 @@
 export const EMBED_DIMS = 1024;
 export const EMBED_B64_LEN = 4 * Math.ceil(EMBED_DIMS / 3);   // 1,368 characters
 export const PHOTO_MATCH_WINDOW = 1000;
-// Cosine distance at which the real-data notebook matched 91.7% of edited copies (0.74% of photos falsely
-// match one of 943 other rescuers' photos). Still to be recalibrated with the app's exact photo preprocessing.
-export const PHOTO_MATCH_MAX_DIST = 0.24;
+// Cosine distance, recalibrated on real PetFinder.my photos prepared exactly as the app does (letterbox to 224,
+// the shipped model's features, int8, mirror-aware, 1,000-photo window). Chosen on one half of rescuers as the
+// largest level that sends at most 0.25% of honest photos to review; on the other half it sends 0.09% of honest
+// photos to review (0.24 sent 0.80%) and still catches 90.9% of 12 kinds of edited copies (0.24 caught 91.9%).
+export const PHOTO_MATCH_MAX_DIST = 0.21;
 
 export function encodeEmbed(v: ArrayLike<number>): string {
   let n = 0;
