@@ -8,7 +8,7 @@ import { portraitSvg } from "../shared/portrait";
 interface State {
   challenge: { id: string; name: string; sponsor_name: string; sponsor_blurb: string; budget_rm: number; start_date: string; end_date: string; day: number; today: string };
   shelters: { id: string; name: string; state: string; blurb: string }[];
-  pets: { id: string; shelter_id: string; name: string; species: string; age_text: string; blurb: string; colour: string }[];
+  pets: { id: string; shelter_id: string; name: string; species: string; age_text: string; blurb: string; colour: string; boost?: number }[];
   prices: Record<string, number>; daily_cap: number;
   totals: { paid_rm: number; people: number };
   me: { id: string; nickname: string; shelter_id: string } | null;
@@ -133,6 +133,15 @@ async function join(p: URLSearchParams) {
 }
 
 // ---------------------------------------------------------------- share
+/** The long-wait boost: pets a model trained on real PetFinder.my adoptions expects to wait longest earn more per share. */
+function boostNote(boost?: number) {
+  if (!boost || Math.abs(boost - 1) < 0.05) return "";
+  const pay = rm(S.prices.share_pet * boost);
+  return boost > 1
+    ? `<p class="boost up">Long-wait boost: likely to wait longer for a home, so each verified share pays ${pay}</p>`
+    : `<p class="boost">Likely to find a home sooner, so each verified share pays ${pay}</p>`;
+}
+
 async function share() {
   const gate = needLogin(); if (gate) return gate;
   return page("Share a rescue pet", `
@@ -140,7 +149,7 @@ async function share() {
   <div class="grid pets">${S.pets.map((p) => `
     <article class="card pet">${portraitSvg(p.species, p.colour, 96)}
       <div><h3>${esc(p.name)}</h3><div class="muted small">${esc(p.species)} · ${esc(p.age_text)} · ${esc(shelterName(p.shelter_id))}</div>
-      <p>${esc(p.blurb)}</p><button class="btn small" data-share="${p.id}">Share ${esc(p.name)}</button></div></article>`).join("")}</div>
+      <p>${esc(p.blurb)}</p>${boostNote(p.boost)}<button class="btn small" data-share="${p.id}">Share ${esc(p.name)}</button></div></article>`).join("")}</div>
   <div id="sheet" class="sheet" hidden></div>`);
 }
 
@@ -357,7 +366,7 @@ function wire(path: string) {
 
   // moment
   const photo = app.querySelector<HTMLInputElement>("#photo");
-  let pending: { photo_hash: string; exif_time: string | null; pet_prob: number | null; thumb: string } | null = null;
+  let pending: { photo_hash: string; photo_hash_mirror: string; exif_time: string | null; pet_prob: number | null; thumb: string } | null = null;
   photo?.addEventListener("change", async () => {
     const file = photo.files?.[0];
     if (!file) return;
@@ -371,7 +380,7 @@ function wire(path: string) {
       // A blank, smooth or noise image is not a photo, so it counts as "not a cat or dog" (pet_prob 0).
       const plain = plainPhoto(img);
       const [time, prob, pass] = await Promise.all([exifTime(file), plain ? Promise.resolve(0) : petProbability(img), petThreshold()]);
-      pending = { photo_hash: dHash(img), exif_time: time, pet_prob: prob, thumb };
+      pending = { photo_hash: dHash(img), photo_hash_mirror: dHash(img, true), exif_time: time, pet_prob: prob, thumb };
       const age = time ? (Date.now() - Date.parse(time.replace(/^(\d{4}):(\d{2}):(\d{2})/, "$1-$2-$3").replace(" ", "T") + "+08:00")) / 3_600_000 : null;
       checks.innerHTML = [
         plain === "blank" ? line(false, "This photo looks blank. Please share a photo of your cat or dog")

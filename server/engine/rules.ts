@@ -7,6 +7,10 @@ export const QUIZ_MIN_MEAN_MS = 1000;
 export const PHOTO_MAX_AGE_H = 24;
 export const PET_MIN_PROB = 0.5;
 export const NEAR_DUP_BITS = 3;
+// A photo sent with the hash of its mirror image is also a near copy when either hash is within this many bits
+// of an earlier photo. Measured on real PetFinder.my photos (realdata notebook, part B2): it catches 68% of
+// edited copies, mirrored ones included, at the same 0.2% false-match rate as the plain 3-bit rule.
+export const MIRROR_COPY_BITS = 9;
 export const SHARE_OPEN_WINDOW_MS = 48 * 3_600_000;
 
 const isNum = (x: unknown): x is number => typeof x === "number" && !Number.isNaN(x);
@@ -37,14 +41,20 @@ export function byTime<T extends { ts: number }>(xs: T[]): T[] {
 export function photoDuplicateFlags(data: EngineData): Map<string, { exact: number; near: number }> {
   const pm = byTime(data.actions.filter((a) => a.action_type === "pet_moment" && a.photo_hash));
   const halves = pm.map((a) => hashHalves(a.photo_hash!));
+  const mirrors = pm.map((a) => (a.photo_hash_mirror ? hashHalves(a.photo_hash_mirror) : null));
   const out = new Map<string, { exact: number; near: number }>();
   for (let i = 0; i < pm.length; i++) {
     let exact = 0, near = 0;
+    const m = mirrors[i];
     for (let j = 0; j < i && !exact; j++) {
       if (pm[j].account_id === pm[i].account_id) continue;
       const d = popcount32((halves[i][0] ^ halves[j][0]) >>> 0) + popcount32((halves[i][1] ^ halves[j][1]) >>> 0);
       if (d === 0) exact = 1;
       if (d <= NEAR_DUP_BITS) near = 1;
+      if (m && !near) {
+        const dm = popcount32((m[0] ^ halves[j][0]) >>> 0) + popcount32((m[1] ^ halves[j][1]) >>> 0);
+        if (Math.min(d, dm) <= MIRROR_COPY_BITS) near = 1;
+      }
     }
     out.set(pm[i].action_id, { exact, near });
   }

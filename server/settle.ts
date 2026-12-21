@@ -7,7 +7,8 @@ import { newId } from "./identity.js";
 import { applyRules } from "./engine/rules.js";
 import { accountDayFeatures } from "./engine/features.js";
 import { decide, extremeSignals, parseModel, score, type FraudModel } from "./engine/scorer.js";
-import { DAY_MS, MYT_OFFSET_MS, type EngineData, type RuledAction } from "./engine/types.js";
+import { DAILY_CAP_RM, DAY_MS, MYT_OFFSET_MS, type EngineData, type RuledAction } from "./engine/types.js";
+import { petBoost } from "./petboost.js";
 import { MODEL_TEXT } from "./model/model.js";
 
 let model: FraudModel | null = null;
@@ -34,7 +35,10 @@ export const challengeT0 = (c: Challenge) => Date.parse(`${c.start_date}T00:00:0
 export const dayIndex = (c: Challenge, now = Date.now()) => Math.floor((mytMs(now) - challengeT0(c)) / DAY_MS);
 export const dayDate = (c: Challenge, day: number) => new Date(challengeT0(c) + day * DAY_MS).toISOString().slice(0, 10);
 
-export interface Loaded { data: EngineData; ruled: RuledAction[]; actionShelter: Map<string, string | null>; accountShelter: Map<string, string | null> }
+export interface Loaded {
+  data: EngineData; ruled: RuledAction[]; actionShelter: Map<string, string | null>; accountShelter: Map<string, string | null>;
+  actionPet: Map<string, string | null>;
+}
 
 let cache: { key: string; at: number; value: Loaded } | null = null;
 
@@ -55,7 +59,8 @@ export async function loadChallenge(c: Challenge, maxAgeMs = 0): Promise<Loaded>
     t0: challengeT0(c),
     actions: acts.map((a) => ({
       action_id: a.id, account_id: a.account_id, ts: mytMs(a.ts), action_type: a.action_type,
-      device_id: a.device_id, net_id: a.net_id, photo_hash: a.photo_hash, photo_age_h: num(a.photo_age_h),
+      device_id: a.device_id, net_id: a.net_id, photo_hash: a.photo_hash, photo_hash_mirror: a.photo_hash_mirror ?? null,
+      photo_age_h: num(a.photo_age_h),
       exif_missing: num(a.exif_missing), pet_prob: num(a.pet_prob), quiz_mean_ms: num(a.quiz_mean_ms),
       quiz_sd_ms: num(a.quiz_sd_ms), qr_ok: num(a.qr_ok), distance_km: num(a.distance_km),
       is_fraud: a.is_fraud === null ? undefined : Number(a.is_fraud),
@@ -68,6 +73,7 @@ export async function loadChallenge(c: Challenge, maxAgeMs = 0): Promise<Loaded>
     data, ruled: applyRules(data, PETCHECK_THRESHOLD),
     actionShelter: new Map(acts.map((a) => [a.id, a.shelter_id ?? a.account_shelter ?? null])),
     accountShelter: new Map(acts.map((a) => [a.account_id, a.account_shelter ?? null])),
+    actionPet: new Map(acts.map((a) => [a.id, a.pet_id ?? null])),
   };
   cache = { key: c.id, at: Date.now(), value };
   return value;
@@ -107,7 +113,7 @@ export async function settle(c: Challenge, opts: { now?: number; demoNow?: boole
     res.settled++;
     res[decision === "pay" ? "paid" : decision === "hold" ? "held" : "rejected"]++;
     if (status === "paid" && amount > 0 && remaining > 0) {
-      const led = payoutRows(c, L, r.account_id, r.day, Math.min(amount, remaining));
+      const led = payoutRows(c, L, r.account_id, r.day, Math.min(amount, remaining), Math.min(DAILY_CAP_RM, remaining));
       const paid = led.reduce((x, l) => x + (l[6] as number), 0);
       ledRows.push(...led); remaining -= paid; res.paid_rm += paid;
     }
@@ -118,19 +124,23 @@ export async function settle(c: Challenge, opts: { now?: number; demoNow?: boole
   return res;
 }
 
-/** Ledger rows paying an account-day to the shelters its paid actions supported, in proportion. */
-export function payoutRows(c: Challenge, L: Loaded, accountId: string, day: number, amount: number): unknown[][] {
+/** Ledger rows paying an account-day to the shelters its paid actions supported, in proportion.
+ *  Shares of a pet likely to wait long count for more (the long-wait boost, see petboost.ts), within the daily cap. */
+export function payoutRows(c: Challenge, L: Loaded, accountId: string, day: number, amount: number, cap = DAILY_CAP_RM): unknown[][] {
   const paidActs = L.ruled.filter((a) => a.account_id === accountId && a.day === day && a.rule_pay_rm > 0);
   const total = paidActs.reduce((s, a) => s + a.rule_pay_rm, 0);
   if (!total) return [];
+  const value = (a: RuledAction) => a.rule_pay_rm * (a.action_type === "share_pet" ? petBoost(L.actionPet?.get(a.action_id)) : 1);
+  const boosted = paidActs.reduce((s, a) => s + value(a), 0);
+  const payable = Math.min(amount * boosted / total, Math.max(cap, amount));
   const byShelter = new Map<string, number>();
   for (const a of paidActs) {
     const sh = L.actionShelter.get(a.action_id) ?? L.accountShelter.get(accountId) ?? "bukit-ekor";
-    byShelter.set(sh, (byShelter.get(sh) ?? 0) + a.rule_pay_rm);
+    byShelter.set(sh, (byShelter.get(sh) ?? 0) + value(a));
   }
   const rows: unknown[][] = [];
   for (const [sh, v] of byShelter) {
-    const amt = Math.round((amount * v) / total * 100) / 100;
+    const amt = Math.round((payable * v) / boosted * 100) / 100;
     if (amt > 0) rows.push([newId("led"), c.id, sh, accountId, day, "verified_payout", amt]);
   }
   return rows;

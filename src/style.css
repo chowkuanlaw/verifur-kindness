@@ -132,3 +132,4 @@ details { margin-top: .6rem; font-size: .9rem; } summary { cursor: pointer; colo
 @media (prefers-reduced-motion: reduce) { .action { transition: none; } }
 .stats b.name { font-size: 1rem; }
 @media (max-width: 640px) { nav a { padding: .3rem .55rem; font-size: .9rem; } }
+.boost { font-size: .82rem; color: var(--muted); margin: .2rem 0 .5rem; } .boost.up { color: var(--brand); font-weight: 600; }

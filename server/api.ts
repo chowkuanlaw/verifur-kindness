@@ -14,6 +14,7 @@ import { HOLDOUT } from "./model/holdout.js";
 import { ACTION_PRICE_RM, DAILY_CAP_RM, MYT_OFFSET_MS, type ActionType, type RuledAction } from "./engine/types.js";
 import { PETCHECK_THRESHOLD } from "./engine/petcheck.js";
 import { NEAR_DUP_BITS, PHOTO_MAX_AGE_H, QUIZ_MIN_MEAN_MS, SHARE_MIN_OPENERS } from "./engine/rules.js";
+import { petBoost } from "./petboost.js";
 import { SIGNAL_TEXT } from "./engine/scorer.js";
 import { portraitSvg } from "../shared/portrait.js";
 
@@ -97,7 +98,7 @@ const routes: Record<string, Handler> = {
   "GET state": async (req, res) => {
     const c = await getChallenge();
     const shelters = await q<any>(`select id, name, state, blurb from shelters order by name`);
-    const pets = await q<any>(`select * from pets order by name`);
+    const pets = (await q<any>(`select * from pets order by name`)).map((p) => ({ ...p, boost: petBoost(p.id) }));
     const paid = Number((await one<any>(`select coalesce(sum(amount_rm),0) s from ledger where challenge_id=$1`, [c.id]))!.s);
     const people = Number((await one<any>(`select count(distinct account_id) n from actions where challenge_id=$1`, [c.id]))!.n);
     const id = sessionAccount(req);
@@ -175,9 +176,16 @@ const routes: Record<string, Handler> = {
       }
       const d = days.get(day);
       const check = actionCheck(r, a.action_type);
+      const rulePay = r?.rule_pay_rm ?? 0;
+      // A share's pay leans toward pets likely to wait longest (same rule as settle.ts payoutRows).
+      const rm = round2(rulePay * (a.action_type === "share_pet" ? petBoost(a.pet_id) : 1));
       d.actions.push({ id: a.id, ts: a.ts, type: a.action_type, pet_name: a.pet_name, caption: a.caption,
-        quiz_correct: a.quiz_correct, rm: r?.rule_pay_rm ?? 0, check, share_url: a.action_type === "share_pet" ? `/s/${a.id}` : undefined });
-      if (!setByDay.has(day)) d.amount_rm = round2(d.amount_rm + (r?.rule_pay_rm ?? 0));
+        quiz_correct: a.quiz_correct, rm, check, share_url: a.action_type === "share_pet" ? `/s/${a.id}` : undefined });
+      if (!setByDay.has(day)) { d._rule = (d._rule ?? 0) + rulePay; d._boosted = (d._boosted ?? 0) + rulePay * (a.action_type === "share_pet" ? petBoost(a.pet_id) : 1); }
+    }
+    for (const d of days.values()) {
+      if (d._rule !== undefined) d.amount_rm = round2(Math.min(d._boosted, Math.max(DAILY_CAP_RM, d._rule)));
+      delete d._rule; delete d._boosted;
     }
     sendJson(res, 200, { account: { id: acct.id, nickname: acct.nickname, shelter_id: acct.shelter_id },
       paid_rm: round2(paid), days: [...days.values()].sort((x, y) => y.day - x.day) });
@@ -201,6 +209,7 @@ const routes: Record<string, Handler> = {
     const c = await getChallenge();
     await guardRate(acct.id, c);
     if (!/^[0-9a-f]{16}$/.test(String(b.photo_hash ?? ""))) throw new HttpError(400, "Photo could not be read.");
+    const mirror = /^[0-9a-f]{16}$/.test(String(b.photo_hash_mirror ?? "")) ? String(b.photo_hash_mirror) : null;
     const thumb = String(b.thumb ?? "");
     if (!thumb.startsWith("data:image/jpeg;base64,") || thumb.length > 120_000) throw new HttpError(400, "Photo preview is missing or too large.");
     let age: number | null = null;
@@ -213,7 +222,7 @@ const routes: Record<string, Handler> = {
     const pet_prob = typeof b.pet_prob === "number" && b.pet_prob >= 0 && b.pet_prob <= 1 ? b.pet_prob : null;
     const ctx = await context(req, b.hints ?? {});
     const id = await insertAction(c, acct, "pet_moment", ctx, {
-      photo_hash: b.photo_hash, photo_age_h: age, exif_missing: b.exif_time ? 0 : 1, pet_prob,
+      photo_hash: b.photo_hash, photo_hash_mirror: mirror, photo_age_h: age, exif_missing: b.exif_time ? 0 : 1, pet_prob,
       thumb, caption: String(b.caption ?? "").slice(0, 140), shelter_id: acct.shelter_id,
     });
     sendJson(res, 200, { id }, ctx.headers);

@@ -13,10 +13,12 @@ function canvas(w: number, h: number) {
   return [c, c.getContext("2d", { willReadFrequently: true })!] as const;
 }
 
-/** 64-bit difference hash: shrink to 9x8 grey, compare each pixel with its right neighbour. */
-export function dHash(img: ImageBitmap): string {
+/** 64-bit difference hash: shrink to 9x8 grey, compare each pixel with its right neighbour.
+ *  With mirror = true it hashes the mirror image, so a flipped copy of an earlier photo is caught too. */
+export function dHash(img: ImageBitmap, mirror = false): string {
   const [, ctx] = canvas(9, 8);
   ctx.imageSmoothingQuality = "high";
+  if (mirror) { ctx.translate(9, 0); ctx.scale(-1, 1); }
   ctx.drawImage(img, 0, 0, 9, 8);
   const d = ctx.getImageData(0, 0, 9, 8).data;
   const grey = (x: number, y: number) => { const i = (y * 9 + x) * 4; return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; };
