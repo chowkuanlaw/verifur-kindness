@@ -8,7 +8,7 @@ import { portraitSvg } from "../shared/portrait";
 interface State {
   challenge: { id: string; name: string; sponsor_name: string; sponsor_blurb: string; budget_rm: number; start_date: string; end_date: string; day: number; today: string };
   shelters: { id: string; name: string; state: string; blurb: string }[];
-  pets: { id: string; shelter_id: string; name: string; species: string; age_text: string; blurb: string; colour: string; boost?: number }[];
+  pets: { id: string; shelter_id: string; name: string; species: string; age_text: string; blurb: string; colour: string; boost?: number; waited_long?: boolean }[];
   prices: Record<string, number>; daily_cap: number;
   totals: { paid_rm: number; people: number };
   me: { id: string; nickname: string; shelter_id: string } | null;
@@ -134,9 +134,10 @@ async function join(p: URLSearchParams) {
 
 // ---------------------------------------------------------------- share
 /** The long-wait boost: pets a model trained on real PetFinder.my adoptions expects to wait longest earn more per share. */
-function boostNote(boost?: number) {
+function boostNote(boost?: number, waitedLong?: boolean) {
   if (!boost || Math.abs(boost - 1) < 0.05) return "";
   const pay = rm(S.prices.share_pet * boost);
+  if (waitedLong && boost > 1) return `<p class="boost up">Long-wait boost: has already waited over 100 days for a home, so each verified share pays ${pay}</p>`;
   return boost > 1
     ? `<p class="boost up">Long-wait boost: likely to wait longer for a home, so each verified share pays ${pay}</p>`
     : `<p class="boost">Likely to find a home sooner, so each verified share pays ${pay}</p>`;
@@ -149,7 +150,7 @@ async function share() {
   <div class="grid pets">${S.pets.map((p) => `
     <article class="card pet">${portraitSvg(p.species, p.colour, 96)}
       <div><h3>${esc(p.name)}</h3><div class="muted small">${esc(p.species)} · ${esc(p.age_text)} · ${esc(shelterName(p.shelter_id))}</div>
-      <p>${esc(p.blurb)}</p>${boostNote(p.boost)}<button class="btn small" data-share="${p.id}">Share ${esc(p.name)}</button></div></article>`).join("")}</div>
+      <p>${esc(p.blurb)}</p>${boostNote(p.boost, p.waited_long)}<button class="btn small" data-share="${p.id}">Share ${esc(p.name)}</button></div></article>`).join("")}</div>
   <div id="sheet" class="sheet" hidden></div>`);
 }
 

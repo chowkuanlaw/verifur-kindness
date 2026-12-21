@@ -70,3 +70,14 @@ test("long-wait boost never takes a day past its cap, and money follows the boos
   const s2 = rows.filter((r) => r[2] === "s2").reduce((s, r) => s + (r[6] as number), 0);
   assert.ok(s2 > 3.0 * 0.6 / 3.0, "the boosted shares get a larger share of the day");
 });
+
+test("a pet that has already waited over 100 days counts as a long-stayer, whatever the model predicted", async () => {
+  const { boostMultipliers, PET_RISK } = await import("../server/petboost");
+  const m = boostMultipliers(PET_RISK);
+  assert.ok(m.belang > 1.5, "Belang (14 months waiting) gets the largest boost");
+  assert.equal(Math.max(...Object.values(m)), m.belang);
+  const avg = Object.values(m).reduce((s, x) => s + x, 0) / Object.values(m).length;
+  assert.ok(Math.abs(avg - 1) < 0.002, "the multipliers still average 1, so the sponsor's budget is unchanged");
+  const noWait = boostMultipliers({ ...PET_RISK, belang: { risk: PET_RISK.belang.risk } });
+  assert.equal(noWait.belang, 0.657, "without the wait, the model's own multiplier is kept (matches the notebook)");
+});

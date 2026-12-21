@@ -14,7 +14,7 @@ import { HOLDOUT } from "./model/holdout.js";
 import { ACTION_PRICE_RM, DAILY_CAP_RM, MYT_OFFSET_MS, type ActionType, type RuledAction } from "./engine/types.js";
 import { PETCHECK_THRESHOLD } from "./engine/petcheck.js";
 import { NEAR_DUP_BITS, PHOTO_MAX_AGE_H, QUIZ_MIN_MEAN_MS, SHARE_MIN_OPENERS } from "./engine/rules.js";
-import { petBoost } from "./petboost.js";
+import { petBoost, waitedLong } from "./petboost.js";
 import { SIGNAL_TEXT } from "./engine/scorer.js";
 import { portraitSvg } from "../shared/portrait.js";
 
@@ -98,7 +98,7 @@ const routes: Record<string, Handler> = {
   "GET state": async (req, res) => {
     const c = await getChallenge();
     const shelters = await q<any>(`select id, name, state, blurb from shelters order by name`);
-    const pets = (await q<any>(`select * from pets order by name`)).map((p) => ({ ...p, boost: petBoost(p.id) }));
+    const pets = (await q<any>(`select * from pets order by name`)).map((p) => ({ ...p, boost: petBoost(p.id), waited_long: waitedLong(p.id) }));
     const paid = Number((await one<any>(`select coalesce(sum(amount_rm),0) s from ledger where challenge_id=$1`, [c.id]))!.s);
     const people = Number((await one<any>(`select count(distinct account_id) n from actions where challenge_id=$1`, [c.id]))!.n);
     const id = sessionAccount(req);

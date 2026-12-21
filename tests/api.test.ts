@@ -96,12 +96,12 @@ test("full kindness flow", async () => {
   assert.equal(today.status, "pending");
   const byType = Object.fromEntries(today.actions.map((a: any) => [a.type + (a.rm ? "" : "_0"), a]));
   assert.equal(byType.share_pet.check.note, "Opened by 2 people");
-  assert.equal(byType.share_pet.rm, 0.24);
+  assert.equal(byType.share_pet.rm, 0.21);
   assert.ok(byType.pet_moment.check.ok);
   assert.ok(byType.shelter_visit.check.ok);
   assert.equal(byType.myth_quiz_0.check.note, "One of these a day counts");
-  // RM2 visit + 0.5 moment + 0.3 share x Comot's long-wait boost 0.815 (0.24) + 0.2 quiz = RM2.94, under the RM3 cap
-  assert.equal(today.amount_rm, 2.94);
+  // RM2 visit + 0.5 moment + 0.3 share x Comot's long-wait boost 0.714 (0.21) + 0.2 quiz = RM2.91, under the RM3 cap
+  assert.equal(today.amount_rm, 2.91);
 
   const cm = await cheat.call("/api/me");
   const notes = cm.json.days[0].actions.map((a: any) => a.check.note);
@@ -117,7 +117,7 @@ test("full kindness flow", async () => {
   const me2 = await aisyah.call("/api/me");
   const st2 = me2.json.days[0].status;
   assert.ok(["paid", "held", "rejected"].includes(st2));
-  if (st2 === "paid") assert.equal(me2.json.paid_rm, 2.94);
+  if (st2 === "paid") assert.equal(me2.json.paid_rm, 2.91);
 
   // force a hold to exercise appeal + review
   await q(`update settlements set status = 'held' where account_id = (select id from accounts where nickname = 'Aisyah')`);
@@ -128,10 +128,10 @@ test("full kindness flow", async () => {
   const item = queue.json.items.find((x: any) => x.nickname === "Aisyah");
   assert.equal(item.status, "appealed");
   const ok = await aisyah.call("/api/admin/review", { account_id: item.account_id, day, approve: true, note: "Thanks!" }, ADMIN);
-  assert.equal(ok.json.paid_rm, 2.94);
+  assert.equal(ok.json.paid_rm, 2.91);
   const led = await q(`select shelter_id, amount_rm from ledger where account_id = $1 order by shelter_id`, [item.account_id]);
-  // visit -> Bukit Ekor (2.00), boosted share of Comot -> Kampung Meow (0.24) + moment and quiz -> her shelter Kampung Meow (0.70)
-  assert.deepEqual(led.map((r) => [r.shelter_id, Number(r.amount_rm)]), [["bukit-ekor", 2], ["kampung-meow", 0.94]]);
+  // visit -> Bukit Ekor (2.00), boosted share of Comot -> Kampung Meow (0.21) + moment and quiz -> her shelter Kampung Meow (0.70)
+  assert.deepEqual(led.map((r) => [r.shelter_id, Number(r.amount_rm)]), [["bukit-ekor", 2], ["kampung-meow", 0.91]]);
 
   // reviewer-only demo seeding: refused without key, refused twice without reset
   assert.equal((await aisyah.call("/api/admin/seed", {})).status, 403);
@@ -139,7 +139,7 @@ test("full kindness flow", async () => {
 
   const sp = await aisyah.call("/api/sponsor");
   assert.equal(sp.status, 200);
-  assert.equal(sp.json.money.paid_rm >= 2.94, true);
+  assert.equal(sp.json.money.paid_rm >= 2.91, true);
   assert.equal((await aisyah.call("/api/shelter?id=kampung-meow")).json.feed.length >= 1, true);
 });
 
