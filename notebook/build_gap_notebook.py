@@ -1,4 +1,4 @@
-"""Builds notebook/verifur_gap_private.ipynb, a private test notebook for three improvements:
+"""Builds notebook/verifur_what_each_part_adds.ipynb, the notebook behind three improvements:
 
   A. How much each part of the long-stay model adds (real PetFinder.my data), in ROC-AUC and in money.
   B. Care-update photos: can the app's own image features tell the same pet from a different one?
@@ -42,11 +42,27 @@ md = lambda s: _cell("markdown", s)
 code = lambda s: _cell("code", s)
 
 md(r"""
-# VeriFur: what each part adds, care-update photos, and database time (private test)
+# VeriFur: what each part adds, care-update photos, and database time
 
-Private working notebook. Part A and B use the competition's real PetFinder.my data with the same rescuer-grouped
+Part A and B use the competition's real PetFinder.my data with the same rescuer-grouped
 locked holdout as the public real-data notebook. Part C and D use the public fraud simulator with real
-Malaysia-Personas-1m participants. Nothing here changes the live app.
+Malaysia-Personas-1m participants. The same-pet level found in Part B is the one the live app uses for staged
+payouts (`shared/carecheck.ts`).
+
+**What it finds**
+- **Fraud model, step by step (Part C):** rules alone let cheats take RM227 of every RM1,000; the full model lets
+  them take RM0.27. Checking who opens the shared links is the biggest single part: without it, RM2.43. The
+  extreme-signal layer barely moves that figure but doubles how many never-seen attack types are caught (40% to
+  80%), at the cost of more honest money held for review (2.0% to 3.2%).
+- **Long-stay model, step by step (Part A):** the facts a rescuer cannot change give ROC-AUC 0.733 on locked
+  rescuers. Listing presentation adds a little more (0.769), but rescuers can change it, so the payout model leaves
+  it out. Description text and photo features add nothing measurable.
+- **Care-update photos (Part B):** at the level chosen on half of the rescuers, 36% of new photos of the same pet are
+  released without a person, and 3.4% of another pet's photos from the same rescuer would be. So staged payouts
+  release money on a photo match when it is clear and send the rest to a person.
+- **Database time (Part D):** moving page reads into the browser saves little at the middle funnel (RM212 to RM207 a
+  month), because every saved action wakes the database; at the cautious funnel it fits Neon's free plan (RM159 to
+  RM114). Timestamps stay on the server, because the fraud model's timing signals depend on them.
 """)
 code(RD[1]["source"])            # imports, settings
 code(RD[3]["source"])            # photo loading, MobileNetV3 features
@@ -416,6 +432,6 @@ print("saved gap_results.json")
 
 nb = {"cells": C, "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                                "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
-out = Path("/home/user/gap/verifur_gap_private.ipynb")
+out = Path(__file__).resolve().parent / "verifur_what_each_part_adds.ipynb"
 out.write_text(json.dumps(nb, indent=1))
 print("wrote", out, "with", len(C), "cells")
